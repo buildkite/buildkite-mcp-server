@@ -1366,10 +1366,10 @@ func TestPipelineGitHubWebhookProcessingSelectionAndSchemas(t *testing.T) {
 // either use one of those endings, which the check covers, or be added here
 // after confirming it stays out of request paths.
 var stringArgumentsOutsideRequestPaths = []string{
-	"after", "before", "body", "body_format", "branch", "branch_configuration",
+	"after", "allowed_ip_addresses", "before", "body", "body_format", "branch", "branch_configuration",
 	"cache_ttl", "color", "commit", "configuration", "context", "created_from",
 	"created_to", "creator", "cronline", "default_branch", "description",
-	"detail_level", "emoji", "finished_from", "from", "group_key", "hostname",
+	"detail_level", "emoji", "expires_at", "finished_from", "from", "group_key", "hostname",
 	"include", "key", "label", "labels", "max_timestamp", "message",
 	"min_timestamp", "name", "note", "oidc_policy", "order", "owners", "pattern",
 	"period", "policy", "query", "repository", "repository_url",
