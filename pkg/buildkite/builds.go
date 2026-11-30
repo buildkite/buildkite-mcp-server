@@ -17,6 +17,8 @@ import (
 
 const annotationSummaryPageSize = 100
 
+const buildQueueContextDescription = " When recorded, merge_queue.base_branch is the target branch and cancel_reason explains the build cancellation. Missing means not recorded. merge_group_destroyed does not tell you why GitHub ended the group or whether a check failed."
+
 // Timing budget for wait_for_build. MCP clients commonly enforce a 60 second
 // request timeout that server progress notifications do not reset, see
 // https://github.com/modelcontextprotocol/typescript-sdk/issues/245. The poll
@@ -66,6 +68,9 @@ type BuildSummary struct {
 	Creator      *BuildCreator        `json:"creator,omitempty"`
 	CreatedAt    *buildkite.Timestamp `json:"created_at"`
 	FinishedAt   *buildkite.Timestamp `json:"finished_at,omitempty"`
+
+	MergeQueue   *buildkite.MergeQueue `json:"merge_queue,omitempty"`
+	CancelReason *string               `json:"cancel_reason,omitempty"`
 }
 
 // BuildCreator is the user who created a build. ID is the UUID accepted by
@@ -158,6 +163,8 @@ func summarizeBuild(build buildkite.Build) BuildSummary {
 		Creator:      creator,
 		CreatedAt:    build.CreatedAt,
 		FinishedAt:   build.FinishedAt,
+		MergeQueue:   build.MergeQueue,
+		CancelReason: build.CancelReason,
 	}
 }
 
@@ -224,7 +231,7 @@ func createPaginatedBuildResult[T any](builds []buildkite.Build, converter func(
 func ListBuilds() (mcp.Tool, mcp.ToolHandlerFor[ListBuildsArgs, any], []string) {
 	return mcp.Tool{
 			Name:        "list_builds",
-			Description: "List builds, newest first, for a pipeline or, when pipeline_slug is omitted, across all pipelines in an organization. Returns lightweight summaries including pipeline_slug, creator and finished_at; jobs are not included — use list_jobs or get_job for job detail. Org-wide listings without created_from can time out. For questions spanning many builds, filter by state, branch, creator and date with per_page 100 instead of calling get_build per build",
+			Description: "List builds, newest first, for a pipeline or, when pipeline_slug is omitted, across all pipelines in an organization. Returns lightweight summaries including pipeline_slug, creator and finished_at; jobs are not included — use list_jobs or get_job for job detail. Org-wide listings without created_from can time out. For questions spanning many builds, filter by state, branch, creator and date with per_page 100 instead of calling get_build per build." + buildQueueContextDescription,
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "List Builds",
 				ReadOnlyHint: true,
@@ -390,7 +397,7 @@ func GetBuildTestEngineRuns() (mcp.Tool, mcp.ToolHandlerFor[GetBuildTestEngineRu
 func GetBuild() (mcp.Tool, mcp.ToolHandlerFor[GetBuildArgs, any], []string) {
 	return mcp.Tool{
 			Name:        "get_build",
-			Description: "Get a single build with lightweight annotation summaries. Annotation bodies and jobs are not included — use list_annotations to read annotations, list_jobs or get_job for job detail, and list_step_uploads to see the dynamic pipeline configuration the build received via `buildkite-agent pipeline upload`",
+			Description: "Get a single build with lightweight annotation summaries. Annotation bodies and jobs are not included — use list_annotations to read annotations, list_jobs or get_job for job detail, and list_step_uploads to see the dynamic pipeline configuration the build received via `buildkite-agent pipeline upload`." + buildQueueContextDescription,
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "Get Build",
 				ReadOnlyHint: true,
