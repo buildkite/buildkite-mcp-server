@@ -112,7 +112,8 @@ echo "--- :robot_face: Starting Claude agent"
 # responsible for passing those (babystand.sh does).
 # EVAL_MODE=cli (set by babystand.sh for `mode: cli` entries): no MCP server;
 # the agent reaches Buildkite through the bk CLI on PATH instead.
-MCP_CONFIG="$ROOT_DIR/mcp_in_ci.json"
+# An opted-in write entry supplies a separate MCP config.
+MCP_CONFIG="${EVAL_MCP_CONFIG:-$ROOT_DIR/mcp_in_ci.json}"
 if [[ "${EVAL_MODE:-mcp}" == "cli" ]]; then
     MCP_CONFIG="$ROOT_DIR/mcp_none.json"
 fi

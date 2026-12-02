@@ -47,8 +47,8 @@ fi
 # Permission posture.
 # CI: claude.sh runs with --permission-mode bypassPermissions and no allowlist
 # — tool CHOICE (MCP tools vs raw curl/gh against the API) is part of what the
-# eval measures, and the agent is contained by the container sandbox, the
-# server's --read-only mode, and the read-only API token.
+# eval measures. The agent is contained by the container sandbox and scoped
+# credentials; the MCP server is read-only unless a Claude entry opts in.
 # Local: the same posture is opt-in via LOCAL_BYPASS_PERMISSION=true, because
 # it gives the agent unrestricted Bash on the host. With it false, a restricted
 # allowlist applies, which must include the MCP server's tools (headless
@@ -357,6 +357,11 @@ run_claude() {
     local args=(
         --output-format stream-json --verbose --model "$model"
     )
+    local server_name="${MCP_SERVER_NAME:-buildkite}"
+    if [[ -n "$MCP_WRITE_CONFIG" ]]; then
+        server_name=buildkite-write
+        local -x EVAL_MCP_SERVER_BIN="$MCP_SERVER_BIN"
+    fi
     # Permission posture (see the block near the top): CI adds nothing —
     # claude.sh bypasses; local either bypasses (opt-in) or gets an allowlist
     # that must include the MCP server's tools (cli mode: the bk CLI instead).
@@ -366,7 +371,7 @@ run_claude() {
         elif [[ "${EVAL_MODE:-mcp}" == "cli" ]]; then
             args+=(--allowedTools "Edit" "Bash(go:*)" "Bash(make:*)" "Bash(git:*)" "Bash(bk:*)")
         else
-            args+=(--allowedTools "Edit" "Bash(go:*)" "Bash(make:*)" "Bash(git:*)" "mcp__${MCP_SERVER_NAME}")
+            args+=(--allowedTools "Edit" "Bash(go:*)" "Bash(make:*)" "Bash(git:*)" "mcp__${server_name}")
         fi
     fi
     if [[ "${RUN_IN_CI:-false}" == "true" ]]; then
@@ -374,7 +379,7 @@ run_claude() {
         # prompt, and the parser). The prompt is already rendered, so pass it as a
         # plain prompt file with no KEY=VALUE substitution args. Output streams to
         # the build log; the CLAUDE_* pointers land in $log for recovery below.
-        if ! ANNOTATION_CONTEXT_PREFIX="eval-$ENTRY_ID" \
+        if ! ANNOTATION_CONTEXT_PREFIX="eval-$ENTRY_ID" EVAL_MCP_CONFIG="$MCP_WRITE_CONFIG" \
             "$SCRIPT_DIR/claude.sh" "$prompt_file" "${args[@]}" | tee "$log"; then
             return 1
         fi
@@ -385,10 +390,14 @@ run_claude() {
     else
         # Local execution: run claude directly against the harness mcp.json (cwd
         # is the eval-repo clone, so a relative path would not resolve).
-        # cli mode: an empty MCP config, made --strict so MCP servers from the
-        # caller's own Claude settings (e.g. a Buildkite one) can't leak in.
+        # CLI and write entries use strict configs so no other MCP servers
+        # (e.g. a Buildkite one from the caller's settings) can leak in.
         local mcp_args=(--mcp-config "$ROOT_DIR/mcp.json")
-        [[ "${EVAL_MODE:-mcp}" == "cli" ]] && mcp_args=(--mcp-config "$ROOT_DIR/mcp_none.json" --strict-mcp-config)
+        if [[ "${EVAL_MODE:-mcp}" == "cli" ]]; then
+            mcp_args=(--mcp-config "$ROOT_DIR/mcp_none.json" --strict-mcp-config)
+        elif [[ -n "$MCP_WRITE_CONFIG" ]]; then
+            mcp_args=(--mcp-config "$MCP_WRITE_CONFIG" --strict-mcp-config)
+        fi
         if ! claude -p "$(cat "$prompt_file")" "${mcp_args[@]}" "${args[@]}" | tee "$log"; then
             return 1
         fi
@@ -606,9 +615,21 @@ run_entry() {
         return 0
     fi
     local KNOWN_PARAMS UNKNOWN_PARAMS
+    local MCP_WRITE_CONFIG=""
     case "$MODE" in
         mcp)
-            KNOWN_PARAMS='["toolsets"]'
+            KNOWN_PARAMS='["toolsets","write_access"]'
+            if ! jq -e 'if has("write_access") then (.write_access | type == "boolean") else true end' <<<"$MODE_PARAMS" >/dev/null; then
+                echo "WARNING: entry '$ENTRY_ID' requires a boolean mode_params.write_access; skipping." >&2
+                return 0
+            fi
+            if [[ "$(jq -r '.write_access' <<<"$MODE_PARAMS")" == "true" ]]; then
+                if [[ "$AGENT" != "claude" || -z "$TOKEN_ENV" || "$TOKEN_ENV" == "BUILDKITE_API_TOKEN" ]]; then
+                    echo "WARNING: entry '$ENTRY_ID' requires Claude and a dedicated token_env for mode_params.write_access; skipping." >&2
+                    return 0
+                fi
+                MCP_WRITE_CONFIG="$ROOT_DIR/mcp_write.json"
+            fi
             ENTRY_TOOLSETS="$(jq -r '.toolsets // "all"' <<<"$MODE_PARAMS")"
             if [[ ! "$ENTRY_TOOLSETS" =~ ^[a-z_]+(,[a-z_]+)*$ ]]; then
                 echo "WARNING: entry '$ENTRY_ID' has invalid mode_params.toolsets '$ENTRY_TOOLSETS' (want comma-separated toolset names, e.g. user,builds,logs); skipping." >&2

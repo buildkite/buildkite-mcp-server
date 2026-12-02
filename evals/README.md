@@ -270,10 +270,12 @@ the evaluated agent, not filesystem or network isolation: Cursor Cloud's source
 checkout still contains the public references. The restriction is deliberately
 not in the shared system prompt, since the reviewer needs those references.
 
-Containment does not come from permissions; it comes from layers the agent cannot talk its way around:
+Containment does not come from agent permissions. The normal evaluators rely on:
 * The docker container sandbox (throwaway, non-root)
-* The MCP server's `--read-only` mode (write tools are never registered, see `mcp_in_ci.json`/`mcp.json`)
+* The MCP server's read-only mode (write tools are not registered)
 * The read-only Buildkite API token
+
+Claude MCP entries can opt in to a separate `buildkite-write` server (`mcp_write.json`) with `mode_params.write_access: true` and a dedicated `token_env`. Claude loads only that MCP config for the entry. This does not restrict the agent's access to environment variables. Run a write scenario in its own invocation with only the target test organization's write token; do not expose that token to the shared CI matrix.
 
 Locally there is no container sandbox, so the posture is a conscious choice via `LOCAL_BYPASS_PERMISSION` (required, deliberately NO default — the script fails loudly and points here):
 * `false`: restricted mode — the agent gets `Edit`, `go`/`make`/`git` Bash, and the MCP server's tools (server name derived from `mcp.json`, override with `MCP_SERVER_NAME`). Safe on a host machine, but NOT comparable to CI runs since the agent's tool choice is constrained. Claude-only: cursor entries are skipped in this mode (see "Supported agents").
@@ -329,6 +331,7 @@ All new code are mostly in `evals/` folder
       LOCAL_BYPASS_PERMISSION=false \
       ./evals/scripts/babystand.sh
       ```
+    * The `packages-nuget-first-build` entry needs the [`packages-nuget-test`](https://github.com/nethsix/packages-nuget-test) repo with no `.buildkite` directory on `main`, and an `anothertest` token in `MCP_EVAL_FRAMEWORK_ANOTHERTEST_WRITE_BUILDKITE_API_TOKEN`. The token owner must be able to discover a cluster and queue, create a pipeline, and create and read builds (`read_clusters`, `read_pipelines`, `write_pipelines`, `read_builds`, `write_builds`; `read_build_logs` for diagnosis). This token is not mapped into the shared CI job. To run locally, select just this entry in `EVALS_CONFIG` and set `EVAL_REPO_SLUG=nethsix/packages-nuget-test` so the agent starts in the correct checkout. Each run leaves a timestamped pipeline and its first build in `anothertest` for review.
   * bk-eval-compare.sh
     * Compare one matrix entry's run against a baseline. Base/target are each a
       Buildkite build (its uploaded `runs/<id>/*` artifacts) or a local
