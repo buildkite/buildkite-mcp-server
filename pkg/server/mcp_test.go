@@ -44,9 +44,16 @@ func TestBuildkiteServerInstructions(t *testing.T) {
 		notWant  []string
 	}{
 		{
-			name:    "all toolsets includes every section",
+			name:    "all excludes opt-in directions",
 			enabled: []string{"all"},
-			want:    append(append([]string{}, always...), startHere, skillDiscovery, failureSummary, softFailures, jobStateBroken, jobOutputLinks, buildSelection, dynamicUploads, logInvestigation, annotationScope),
+			want:    append(append([]string{}, always...), startHere, skillDiscovery, "Build failure investigation: start with get_build_failure_summary.", softFailures, jobStateBroken, jobOutputLinks, buildSelection, dynamicUploads, logInvestigation, annotationScope),
+			notWant: []string{"get_job_error_tail", "for a whole build, start"},
+		},
+		{
+			name:    "opt-in guidance separates job and build failures",
+			enabled: []string{"all", "program_status"},
+			want:    []string{"Job failure investigation: for a specific job or step (a browser URL, sid, or job ID), start with get_job_error_tail.", "Build failure investigation: for a whole build, start with get_build_failure_summary."},
+			notWant: []string{"Build failure investigation: start with get_build_failure_summary."},
 		},
 		{
 			name:    "builds alone",

@@ -91,3 +91,69 @@ func TestGetJobErrorTailReturnsAPIErrorsAsToolErrors(t *testing.T) {
 	require.True(t, result.IsError)
 	require.Contains(t, getTextResult(t, result).Text, "retry shortly")
 }
+
+func TestResolveStepJob(t *testing.T) {
+	step := &buildkite.StepInfo{ID: "step"}
+	old := buildkite.Job{ID: "old", Step: step, State: "failed", RetriedInJobID: "latest"}
+	latest := buildkite.Job{ID: "latest", Step: step, State: "timed_out", Name: "Shard 1"}
+	parallel := buildkite.Job{ID: "parallel", Step: step, State: "failed", Name: "Shard 2"}
+	passing := buildkite.Job{ID: "passing", Step: step, State: "passed"}
+	otherStep := buildkite.Job{ID: "unrelated", Step: &buildkite.StepInfo{ID: "other"}, State: "failed"}
+	for _, tt := range []struct {
+		name    string
+		pages   [][]buildkite.Job
+		wantID  string
+		wantErr []string
+	}{
+		{name: "one matching job", pages: [][]buildkite.Job{{otherStep, latest}}, wantID: "latest"},
+		{name: "retry chain spans pages", pages: [][]buildkite.Job{{old}, {passing, latest}}, wantID: "latest"},
+		{name: "later passing retry does not hide failure", pages: [][]buildkite.Job{{old, {ID: "latest", Step: step, State: "passed"}}}, wantID: "old"},
+		{name: "parallel failures stay ambiguous", pages: [][]buildkite.Job{{old, parallel, latest}}, wantErr: []string{`latest ("Shard 1")`, `parallel ("Shard 2")`}},
+		{name: "step not found", pages: [][]buildkite.Job{{otherStep}}, wantErr: []string{`no jobs found for step_id "step"`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &MockJobsClient{ListByBuildFunc: func(_ context.Context, _, _, _ string, opt *buildkite.JobsListOptions) (buildkite.JobsList, *buildkite.Response, error) {
+				require.True(t, *opt.IncludeRetriedJobs)
+				if opt.After == "next" {
+					return buildkite.JobsList{Items: tt.pages[1]}, nil, nil
+				}
+				page := buildkite.JobsList{Items: tt.pages[0]}
+				if len(tt.pages) > 1 {
+					page.Links.Next = "https://api.buildkite.com/v2/jobs?after=next"
+				}
+				return page, nil, nil
+			}}
+			id, err := resolveStepJob(t.Context(), client, jobURLTarget{stepID: "step"})
+			if len(tt.wantErr) > 0 {
+				for _, want := range tt.wantErr {
+					require.ErrorContains(t, err, want)
+				}
+				require.NotContains(t, err.Error(), "old")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantID, id)
+		})
+	}
+}
+
+func TestGetJobErrorTailRejectsInvalidArgumentCombinations(t *testing.T) {
+	_, handler, _ := GetJobErrorTail()
+	for _, tt := range []struct {
+		name string
+		args GetJobErrorTailArgs
+		want string
+	}{
+		{name: "missing build fields", args: GetJobErrorTailArgs{JobID: "job"}, want: "pass url, or pass org_slug"},
+		{name: "missing IDs", args: GetJobErrorTailArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "19"}, want: "exactly one of job_id or step_id"},
+		{name: "both IDs", args: GetJobErrorTailArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "19", JobID: "job", StepID: "step"}, want: "exactly one of job_id or step_id"},
+		{name: "url and ID", args: GetJobErrorTailArgs{URL: "https://buildkite.com/acme/web/builds/19", JobID: "job"}, want: "pass url without"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result, _, err := handler(t.Context(), nil, tt.args)
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			require.Contains(t, getTextResult(t, result).Text, tt.want)
+		})
+	}
+}

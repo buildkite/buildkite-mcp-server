@@ -3,6 +3,7 @@ package buildkite
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -42,6 +43,7 @@ const (
 	failureSummaryTestContentByteLimit   = 64 * 1024
 	failureSummaryContentByteLimit       = failureSummaryLogContentByteLimit + failureSummaryAnnotationContentLimit + failureSummaryTestContentByteLimit
 	failureSummaryConcurrency            = 4
+	failureSummaryErrorTailLimit         = 4
 	// Bounds how far soft-failed jobs can push the scan for blocking failures.
 	failureSummaryPrimaryJobPages = 5
 )
@@ -93,17 +95,26 @@ type FailureSummaryLogEntry struct {
 	ContentTruncated bool `json:"content_truncated,omitempty"`
 }
 
+type FailureSummaryErrorRecord struct {
+	ID    string `json:"id"`
+	App   string `json:"app"`
+	State string `json:"state"`
+}
+
 type FailureSummaryJob struct {
 	JobSummary
-	PromisedExitStatus   *int                     `json:"promised_exit_status,omitempty"`
-	PromisedExitStatusAt *buildkite.Timestamp     `json:"promised_exit_status_at,omitempty"`
-	ExpiredAt            *buildkite.Timestamp     `json:"expired_at,omitempty"`
-	LogTail              []FailureSummaryLogEntry `json:"log_tail,omitempty"`
-	LogTotalRows         *int64                   `json:"log_total_rows,omitempty"`
-	LogTruncated         bool                     `json:"log_truncated,omitempty"`
-	LogContentTruncated  bool                     `json:"log_content_truncated,omitempty"`
-	LogEntriesOmitted    int                      `json:"log_entries_omitted,omitempty"`
-	LogError             string                   `json:"log_error,omitempty"`
+	PromisedExitStatus   *int                       `json:"promised_exit_status,omitempty"`
+	PromisedExitStatusAt *buildkite.Timestamp       `json:"promised_exit_status_at,omitempty"`
+	ExpiredAt            *buildkite.Timestamp       `json:"expired_at,omitempty"`
+	LogTail              []FailureSummaryLogEntry   `json:"log_tail,omitempty"`
+	LogTotalRows         *int64                     `json:"log_total_rows,omitempty"`
+	LogTruncated         bool                       `json:"log_truncated,omitempty"`
+	LogContentTruncated  bool                       `json:"log_content_truncated,omitempty"`
+	LogEntriesOmitted    int                        `json:"log_entries_omitted,omitempty"`
+	LogError             string                     `json:"log_error,omitempty"`
+	ErrorRecord          *FailureSummaryErrorRecord `json:"error_record,omitempty"`
+	ErrorTailAvailable   bool                       `json:"error_tail_available,omitempty"`
+	Next                 string                     `json:"next,omitempty"`
 	// Failed-test fields are set only on terminal failed and timed-out jobs
 	// when the build has Test Engine data. FailedTestsStatus is always one of
 	// the failedTestsStatus* values on those jobs; FailedTestsHint carries the
@@ -616,6 +627,55 @@ func boundFailureLogEntries(entries []FailureSummaryLogEntry, limit int) ([]Fail
 	}
 	result := append([]FailureSummaryLogEntry(nil), entries[first:]...)
 	return result, first, true
+}
+
+func loadFailureErrorRecords(ctx context.Context, client ProgramStatusClient, args GetBuildFailureSummaryArgs, jobs []FailureSummaryJob) (string, error) {
+	var group sync.WaitGroup
+	var outcomes [failureSummaryErrorTailLimit]error
+	eligible := 0
+	for i := range jobs {
+		if jobs[i].State != "failed" && jobs[i].State != "timed_out" {
+			continue
+		}
+		eligible++
+		if eligible > len(outcomes) {
+			continue
+		}
+		outcome := &outcomes[eligible-1]
+		group.Go(func() {
+			// Only the record is needed here, not the log text.
+			body, _, err := client.GetJobErrorTail(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, jobs[i].ID, 1)
+			if err != nil {
+				*outcome = err
+				return
+			}
+			var tail struct {
+				Record *FailureSummaryErrorRecord `json:"record"`
+			}
+			if err := json.Unmarshal(body, &tail); err != nil {
+				*outcome = err
+				return
+			}
+			if tail.Record != nil {
+				jobs[i].ErrorRecord = tail.Record
+				jobs[i].ErrorTailAvailable = true
+				jobs[i].Next = "Call get_job_error_tail with job_id and the same build fields for the failing step's log."
+			}
+		})
+	}
+	group.Wait()
+
+	available := false
+	for _, err := range outcomes[:min(eligible, len(outcomes))] {
+		if isBuildkiteUnauthorized(err) {
+			return "", ErrUnauthorized
+		}
+		available = available || err == nil
+	}
+	if available && eligible > len(outcomes) {
+		return fmt.Sprintf("Checked for error records on only the first %d of %d returned failed or timed-out jobs.", len(outcomes), eligible), nil
+	}
+	return "", nil
 }
 
 func loadFailureLogs(ctx context.Context, client BuildkiteLogsClient, args GetBuildFailureSummaryArgs, sourceJobs []buildkite.Job, jobs []FailureSummaryJob, tail int) error {
@@ -1564,8 +1624,9 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 	requiredScopes := []string{"read_builds", "read_build_logs", "read_suites"}
 
 	return mcp.Tool{
-		Name:        "get_build_failure_summary",
-		Description: "Diagnose a build failure in one call. Start here before job, log, annotation, test, or artifact tools. Returns build.state, build.job_state_counts (every job's state tally; when present, confirms whether returned jobs are the only problems without list_jobs), terminal problem jobs, canceled jobs, promised failures from running jobs, soft-failed jobs (soft_failed true: the step's soft_fail allowed that exit status, so they did not block the build; soft_failed is authoritative, no pipeline configuration read needed; listed after blocking failures and canceled jobs — not proof the problem is harmless, but do not dig into their logs, retry, or fix them unless the user asks or evidence links them to the reported failure), and, unless include_never_ran_jobs is false, jobs that never ran in the remaining max_jobs slots (waiting_failed/blocked_failed/unblocked_failed: failed dependency; broken: excluded by pipeline configuration — no logs, never the cause), and size-bounded logs, annotations, and failed Test Engine tests. Each terminal failed or timed-out job carries failed_tests (only enabled tests whose every execution within that job failed, with failure_reason from that job's newest failed execution) and failed_tests_status ('found', 'none_recorded', 'ingestion_pending', or 'unavailable'). Empty or absent failed_tests does NOT mean tests passed: follow failed_tests_hint and use log_tail as the authoritative fallback. A test with failure_detail_status 'not_retrieved' had no execution fetched for its job; call get_failed_executions with its test_suite_slug and run_id (page past 100 if needed). When run_id is absent, the suite has several runs for this build or none: list them with get_build_test_engine_runs and query each. Tests include Test Engine labels such as 'flaky' and executions_count_by_result within that job (failed: 2 means the first run and retry both failed, so logs can report more failures than failed_tests lists); no extra test calls are needed for these fields. If a failed test is labeled 'flaky', do not stop at the label: trace the actual error (failure_reason, failure_expanded, or the job log) and propose a permanent fix. Never conclude a failure is flaky from a PR or commit title alone. Retry the job with retry_job only when the user explicitly permits it. When artifact listings are enabled and accessible, returned failed, timed-out, and canceled jobs include uploaded artifacts (max_artifacts shared across jobs; ranked: failed-test files, screenshots, then logs; artifacts_truncated when more exist). Uploaded test logs and screenshots often hold the server-side error a job log lacks. Unrendered annotation content is in body (Markdown or HTML; safety filtering applies); artifact:// references name artifacts of this build, fetchable with list_artifacts_for_build and get_artifact.",
+		Name: "get_build_failure_summary",
+		Description: "Diagnose a whole-build failure in one call. " +
+			"Returns build.state, build.job_state_counts (every job's state tally; when present, confirms whether returned jobs are the only problems without list_jobs), terminal problem jobs, canceled jobs, promised failures from running jobs, soft-failed jobs (soft_failed true: the step's soft_fail allowed that exit status, so they did not block the build; soft_failed is authoritative, no pipeline configuration read needed; listed after blocking failures and canceled jobs — not proof the problem is harmless, but do not dig into their logs, retry, or fix them unless the user asks or evidence links them to the reported failure), and, unless include_never_ran_jobs is false, jobs that never ran in the remaining max_jobs slots (waiting_failed/blocked_failed/unblocked_failed: failed dependency; broken: excluded by pipeline configuration — no logs, never the cause), and size-bounded logs, annotations, and failed Test Engine tests. Each terminal failed or timed-out job carries failed_tests (only enabled tests whose every execution within that job failed, with failure_reason from that job's newest failed execution) and failed_tests_status ('found', 'none_recorded', 'ingestion_pending', or 'unavailable'). Empty or absent failed_tests does NOT mean tests passed: follow failed_tests_hint and use log_tail as the authoritative fallback. A test with failure_detail_status 'not_retrieved' had no execution fetched for its job; call get_failed_executions with its test_suite_slug and run_id (page past 100 if needed). When run_id is absent, the suite has several runs for this build or none: list them with get_build_test_engine_runs and query each. Tests include Test Engine labels such as 'flaky' and executions_count_by_result within that job (failed: 2 means the first run and retry both failed, so logs can report more failures than failed_tests lists); no extra test calls are needed for these fields. If a failed test is labeled 'flaky', do not stop at the label: trace the actual error (failure_reason, failure_expanded, or the job log) and propose a permanent fix. Never conclude a failure is flaky from a PR or commit title alone. Retry the job with retry_job only when the user explicitly permits it. When artifact listings are enabled and accessible, returned failed, timed-out, and canceled jobs include uploaded artifacts (max_artifacts shared across jobs; ranked: failed-test files, screenshots, then logs; artifacts_truncated when more exist). Uploaded test logs and screenshots often hold the server-side error a job log lacks. Unrendered annotation content is in body (Markdown or HTML; safety filtering applies); artifact:// references name artifacts of this build, fetchable with list_artifacts_for_build and get_artifact.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:        "Get Build Failure Summary",
 			ReadOnlyHint: true,
@@ -1723,6 +1784,16 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 			result.Jobs[i] = failureSummaryJob(job)
 		}
 		result.JobsTruncated = jobsTruncated
+
+		if deps.FailureSummary.IncludeErrorRecords && deps.ProgramStatusClient != nil {
+			warning, err := loadFailureErrorRecords(ctx, deps.ProgramStatusClient, args, result.Jobs)
+			if err != nil {
+				return nil, nil, err
+			}
+			if warning != "" {
+				result.Warnings = append(result.Warnings, warning)
+			}
+		}
 
 		if defaultTrue(args.IncludeLogs) && deps.BuildkiteLogsClient != nil {
 			if err := loadFailureLogs(ctx, deps.BuildkiteLogsClient, args, sourceJobs, result.Jobs, logTail); err != nil {

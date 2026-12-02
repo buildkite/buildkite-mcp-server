@@ -6,9 +6,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// FailureSummaryConfig controls server-side resource limits for failure summaries.
+// FailureSummaryConfig controls server-side limits and optional lookups for failure summaries.
 type FailureSummaryConfig struct {
 	MaxJobs int
+	// IncludeErrorRecords should be set only when get_job_error_tail is advertised.
+	IncludeErrorRecords bool
 }
 
 // ToolDependencies holds all client interfaces needed by tool handlers.
