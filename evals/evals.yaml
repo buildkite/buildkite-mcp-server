@@ -234,19 +234,19 @@ matrix:
   # compared purely via its runs/ bundle.
   # WARN: This is a difficult scenario for MCP to resolve, and it takes a while
   #       to run. Uncomment if you want to test MCP against it.
-  - id: red-to-green-comment-only
-    agent: claude
-    model: claude-opus-4-8
-    mode: mcp
-    mode_params: {}
-    prompt: red-to-green-comment-only
-    scenario:
-      id: buildkite-204234
-      vars:
-        BUILD_URL: https://buildkite.com/buildkite/buildkite/builds/204234
-    # The build above lives in the `buildkite` org, not the default eval org.
-    token_env: MCP_EVAL_FRAMEWORK_BUILDKITE_ORG_BUILDKITE_API_TOKEN
-    mcp_version: source
+  # - id: red-to-green-comment-only
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params: {}
+  #   prompt: red-to-green-comment-only
+  #   scenario:
+  #     id: buildkite-204234
+  #     vars:
+  #       BUILD_URL: https://buildkite.com/buildkite/buildkite/builds/204234
+  #   # The build above lives in the `buildkite` org, not the default eval org.
+  #   token_env: MCP_EVAL_FRAMEWORK_BUILDKITE_ORG_BUILDKITE_API_TOKEN
+  #   mcp_version: source
 
   # Mutating eval; skipped unless the dedicated test-org token is provided.
   - id: packages-nuget-first-build
@@ -265,8 +265,8 @@ matrix:
     mcp_version: source
 
   # The same diagnosis driven through the Buildkite CLI (bk) instead of the MCP
-  # server — compare its tool calls / tokens / klaren review against the entry
-  # above. Uncomment to run. Drop download_url to use the bk pinned in
+  # server — compare its tool calls / tokens / klaren review against the MCP
+  # diagnosis entry. Uncomment to run. Drop download_url to use the bk pinned in
   # evals/Dockerfile.
   # - id: red-to-green-comment-only-cli
   #   agent: claude
