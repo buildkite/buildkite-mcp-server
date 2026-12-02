@@ -706,7 +706,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 	registry.RegisterToolsets(builtin)
 
 	// Check that expected toolsets are registered
-	expectedToolsets := []string{"clusters", "cluster_secrets", "cache_registries", "agents", "pipelines", "builds", "retries", "artifacts", "logs", "tests", "annotations", "investigations", "user", "repository_connections", "skills"}
+	expectedToolsets := []string{"clusters", "cluster_secrets", "cache_registries", "agents", "pipelines", "builds", "retries", "artifacts", "logs", "tests", "annotations", "investigations", "user", "repository_connections", "usage", "skills"}
 	for _, name := range expectedToolsets {
 		_, exists := registry.Get(name)
 		assert.True(exists, "expected toolset %s to be registered", name)
@@ -861,6 +861,29 @@ func TestOverlappingToolsets(t *testing.T) {
 		require.Contains(t, seen, "retry_job")
 		require.Contains(t, seen, "retry_failed_jobs")
 	}
+}
+
+func TestOptInToolsetsAreLeftOutOfAll(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+	names := func(tools []ToolDefinition) []string {
+		var out []string
+		for _, tool := range tools {
+			out = append(out, tool.Tool.Name)
+		}
+		return out
+	}
+
+	require.NotContains(t, names(registry.GetEnabledTools([]string{ToolsetAll}, false)), "get_job_error_tail")
+	require.Contains(t, names(registry.GetEnabledTools([]string{ToolsetAll}, false)), "tail_logs")
+	require.Contains(t, names(registry.GetEnabledTools([]string{ToolsetAll, ToolsetProgramStatus}, true)), "get_job_error_tail")
+	require.Contains(t, names(registry.GetEnabledTools([]string{ToolsetAll, ToolsetProgramStatus}, true)), "tail_logs")
+	require.Equal(t, []string{"get_job_error_tail"}, names(registry.GetEnabledTools([]string{ToolsetProgramStatus}, false)))
+
+	require.False(t, IsToolsetEnabled([]string{ToolsetAll}, ToolsetProgramStatus))
+	require.True(t, IsToolsetEnabled([]string{ToolsetAll, ToolsetProgramStatus}, ToolsetProgramStatus))
+	require.NotContains(t, AllToolsets(), ToolsetAll)
+	require.NotContains(t, AllToolsets(), ToolsetProgramStatus)
 }
 
 func TestToolsetExclusions(t *testing.T) {
@@ -1126,6 +1149,16 @@ func TestRepositoryConnectionsToolset(t *testing.T) {
 	require.Equal(t, "list_repository_connections", readOnlyTools[0].Tool.Name)
 	require.Equal(t, "get_repository_connection", readOnlyTools[1].Tool.Name)
 	require.Equal(t, []string{"read_organization_repository_connections"}, registry.GetRequiredScopes([]string{ToolsetRepositoryConnections}, true))
+}
+
+func TestUsageToolset(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+
+	readOnlyTools := registry.GetEnabledTools([]string{ToolsetUsage}, true)
+	require.Len(t, readOnlyTools, 1)
+	require.Equal(t, "list_organization_usage", readOnlyTools[0].Tool.Name)
+	require.Equal(t, []string{"read_usages"}, registry.GetRequiredScopes([]string{ToolsetUsage}, true))
 }
 
 // Register the selected builtins, rather than individual handlers, so these
