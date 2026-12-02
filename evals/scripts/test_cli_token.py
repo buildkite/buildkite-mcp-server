@@ -120,6 +120,50 @@ class CliTokenTest(unittest.TestCase):
                     self.assertIn("skipping", output)
                     self.assertFalse((root / "toolsets").exists(), output)
 
+    def test_mcp_write_access_requires_entry_opt_in_and_dedicated_token(self):
+        for params, token_env, token, expected in (
+            ({}, None, None, "mcp_in_ci.json ambient-test-token"),
+            ({"write_access": True}, "ENTRY_TEST_TOKEN", "write-test-token", "mcp_write.json write-test-token"),
+            ({"write_access": True}, "ENTRY_TEST_TOKEN", None, None),
+            ({"write_access": True}, "BUILDKITE_API_TOKEN", None, None),
+            ({"write_access": "true"}, "ENTRY_TEST_TOKEN", "write-test-token", None),
+        ):
+            with self.subTest(params=params, token_env=token_env, token=token), self.harness() as (root, env):
+                (root / "prompts").mkdir()
+                (root / "prompts/p.md").write_text("prompt\n")
+                (root / "prompts/system.md").write_text("system prompt\n")
+                (root / "dist").mkdir()
+                (root / "dist/parser").write_text("process.stdin.resume()\n")
+                shutil.copy(SCRIPTS / "claude.sh", root / "scripts")
+                agent_id = root / "bin/id"
+                agent_id.write_text('#!/bin/bash\necho 1000\n')
+                agent_id.chmod(0o755)
+                agent = root / "bin/claude"
+                agent.write_text('#!/bin/bash\n'
+                                 '[[ "$1" == "--mcp-config" && "$3" == "--strict-mcp-config" ]] || exit 2\n'
+                                 'echo "${2##*/} $BUILDKITE_API_TOKEN" > "$ACCESS_OUT"\n'
+                                 'exit 1\n')
+                agent.chmod(0o755)
+                access_out = root / "access"
+                env.update(BUILDKITE_API_TOKEN="ambient-test-token", GITHUB_TOKEN="",
+                           BUILDKITE_AGENT_ENDPOINT="https://agent.test", BUILDKITE_AGENT_ACCESS_TOKEN="test",
+                           EVAL_MCP_CONFIG="/ambient-config-must-not-be-used.json",
+                           ACCESS_OUT=str(access_out), TMPDIR=str(root))
+                if token:
+                    env["ENTRY_TEST_TOKEN"] = token
+                entry = {"id": "write-check", "agent": "claude", "prompt": "p", "mode_params": params}
+                if token_env:
+                    entry["token_env"] = token_env
+                result = self.run_harness(root, env, entry)
+                output = result.stdout + result.stderr
+                if expected:
+                    self.assertEqual(result.returncode, 1, output)
+                    self.assertEqual(access_out.read_text().strip(), expected, output)
+                else:
+                    self.assertEqual(result.returncode, 0, output)
+                    self.assertIn("skipping", output)
+                    self.assertFalse(access_out.exists(), output)
+
     def test_cursor_cloud_sends_toolsets_to_its_mcp_server(self):
         for toolsets, expected in ((None, "all"), ("user,builds,logs", "user,builds,logs")):
             with self.subTest(toolsets=toolsets), tempfile.TemporaryDirectory() as tmp:

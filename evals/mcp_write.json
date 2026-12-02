@@ -1,0 +1,14 @@
+{
+    "mcpServers": {
+        "buildkite-write": {
+            "command": "${EVAL_MCP_SERVER_BIN}",
+            "args": ["stdio"],
+            "env": {
+                "BUILDKITE_READ_ONLY": "false",
+                "BUILDKITE_API_TOKEN": "${BUILDKITE_API_TOKEN}",
+                "BUILDKITE_REQUEST_LOG": "${BUILDKITE_REQUEST_LOG:-}",
+                "BUILDKITE_TOOLSETS": "${BUILDKITE_TOOLSETS:-all}"
+            }
+        }
+    }
+}

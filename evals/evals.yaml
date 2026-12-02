@@ -111,6 +111,9 @@
 #                                 (BUILDKITE_TOOLSETS), e.g. user,builds,logs.
 #                                 Opt-in toolsets must be named; all leaves
 #                                 them out. Default: all.
+#                   write_access  Boolean, default false. Claude only; true
+#                                 requires a dedicated token_env and enables
+#                                 write tools for this entry's MCP server.
 #                 mode 'cli' takes:
 #                   download_url  https URL of a bk release archive (.tar.gz /
 #                                 .tgz / .zip — the bk binary inside is used)
@@ -243,6 +246,22 @@ matrix:
         BUILD_URL: https://buildkite.com/buildkite/buildkite/builds/204234
     # The build above lives in the `buildkite` org, not the default eval org.
     token_env: MCP_EVAL_FRAMEWORK_BUILDKITE_ORG_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  # Mutating eval; skipped unless the dedicated test-org token is provided.
+  - id: packages-nuget-first-build
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-pipeline-and-run-first-build
+    scenario:
+      id: packages-nuget-test
+      vars:
+        REPO_URL: https://github.com/nethsix/packages-nuget-test
+        ORG_SLUG: anothertest
+    token_env: MCP_EVAL_FRAMEWORK_ANOTHERTEST_WRITE_BUILDKITE_API_TOKEN
     mcp_version: source
 
   # The same diagnosis driven through the Buildkite CLI (bk) instead of the MCP
