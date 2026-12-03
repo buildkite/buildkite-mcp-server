@@ -1185,3 +1185,70 @@ func TestCancelJob(t *testing.T) {
 		})
 	}
 }
+
+// No job tool should let a URL delimiter in a path identifier change the API
+// endpoint. Test through the real SDK, which parses and decodes the path.
+func TestJobHandlersRejectRedirectingIdentifiers(t *testing.T) {
+	tests := []struct {
+		name string
+		call func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, any, error)
+	}{
+		{"list_jobs", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := ListJobs()
+			return handler(ctx, req, ListJobsArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2fcancel?x="})
+		}},
+		{"get_job_by_org", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJob()
+			return handler(ctx, req, GetJobArgs{OrgSlug: "acme", JobID: "../other"})
+		}},
+		{"get_job_by_build", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJob()
+			return handler(ctx, req, GetJobArgs{OrgSlug: "acme", PipelineSlug: "web%2fother", BuildNumber: "123", JobID: "job-1"})
+		}},
+		{"get_job_concurrency", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJobConcurrency()
+			return handler(ctx, req, GetJobConcurrencyArgs{OrgSlug: "acme", JobID: ".."})
+		}},
+		{"get_job_diagnostics", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJobDiagnostics()
+			return handler(ctx, req, GetJobDiagnosticsArgs{OrgSlug: "acme/other", JobID: "job-1"})
+		}},
+		{"unblock_job", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := UnblockJob()
+			return handler(ctx, req, UnblockJobArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2fcancel?x=", JobID: "job-1"})
+		}},
+		{"retry_job", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := RetryJob()
+			return handler(ctx, req, RetryJobArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2frebuild?x=", JobID: "job-1"})
+		}},
+		{"get_job_env", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJobEnvironmentVariables()
+			return handler(ctx, req, GetJobEnvironmentVariablesArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123", JobID: "job-1?x="})
+		}},
+		{"retry_failed_jobs", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := RetryFailedJobs()
+			return handler(ctx, req, RetryFailedJobsArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2fcancel?x="})
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := make(chan struct{}, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- struct{}{}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			t.Cleanup(srv.Close)
+			client, err := buildkite.NewOpts(buildkite.WithTokenAuth("fake-token"), buildkite.WithBaseURL(srv.URL))
+			require.NoError(t, err)
+			ctx := ContextWithDeps(context.Background(), ToolDependencies{JobsClient: client.Jobs})
+
+			result, _, err := tt.call(ctx, createMCPRequest(t, nil))
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			require.Contains(t, getTextResult(t, result).Text, "may contain only")
+			require.Empty(t, requests, "a rejected identifier must not make an API request")
+		})
+	}
+}
