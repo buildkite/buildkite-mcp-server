@@ -567,6 +567,11 @@ run_entry() {
     COMPARE_BASE=$(jq -r '.compare_base // ""'   <<<"$entry")
     COMPARE_TARGET=$(jq -r '.compare_target // ""' <<<"$entry")
     TOKEN_ENV=$(jq -r '.token_env // ""'      <<<"$entry")
+    local ENTRY_REPO; ENTRY_REPO=$(jq -r '.repo // ""' <<<"$entry")
+    if [[ -n "$ENTRY_REPO" && ! "$ENTRY_REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+        echo "WARNING: entry '$ENTRY_ID' has an invalid repo '$ENTRY_REPO' (want owner/name); skipping." >&2
+        return 0
+    fi
     # jq's `//` treats false as absent, so an explicit `false` must be read
     # with has() rather than defaulted over.
     KILL_AGENT_ON_COMPLETE=$(jq -r 'if has("kill_agent_on_complete") then (.kill_agent_on_complete | tostring) else "true" end' <<<"$entry")
@@ -790,6 +795,22 @@ run_entry() {
     [[ "$MODE" == "cli" ]] && RUN_LABEL+=" · bk $BK_CLI_VERSION"
     echo "*** [$ENTRY_ID] run info: $(jq -c . <<<"$RUN_INFO")"
 
+    # --- Per-entry repo ------------------------------------------------------
+    # An entry with `repo` gets its own fresh clone of that GitHub repo, and its
+    # setup and agent run there instead of in the shared EVAL_REPO_SLUG clone.
+    # The driver loop cds back to the shared clone before each entry.
+    if [[ -n "$ENTRY_REPO" ]]; then
+        local ENTRY_WORKDIR="$HOME/eval-entry-$RUN_KEY"
+        echo "--- :git: [$ENTRY_ID] cloning $ENTRY_REPO"
+        if ! git clone "https://github.com/${ENTRY_REPO}.git" "$ENTRY_WORKDIR"; then
+            echo "ERROR: [$ENTRY_ID] could not clone $ENTRY_REPO; entry not run." >&2
+            return 1
+        fi
+        # Local mcp.json runs ./buildkite-mcp-server relative to the agent's cwd.
+        [[ "${RUN_IN_CI:-false}" == "true" ]] || cp "$MCP_SERVER_BIN" "$ENTRY_WORKDIR/"
+        cd "$ENTRY_WORKDIR"
+    fi
+
     # --- Scenario setup -----------------------------------------------------
     # setup bash runs in the eval-repo clone (cwd); it may push branches, etc.
     # It exposes values to the prompt by appending KEY=VALUE lines to
@@ -823,6 +844,10 @@ run_entry() {
         printf 'PIPELINE_SLUG=%s\n' "$PIPELINE_SLUG"
         printf 'WAIT_STATUS=%s\n' "$WAIT_STATUS_STRING"
         printf 'DEBUG_STRING=%s\n' "$DEBUG_STRING"
+        if [[ -n "$ENTRY_REPO" ]]; then
+            printf 'REPO_URL=https://github.com/%s\n' "$ENTRY_REPO"
+            printf 'PIPELINE_NAME=eval-%s-%s\n' "$ENTRY_ID" "$DATETIME"
+        fi
         jq -r '.scenario.vars // {} | to_entries[] | "\(.key)=\(.value)"' <<<"$entry"
         cat "$SCENARIO_VARS_FILE"
     } > "$VARS_FILE"
@@ -994,6 +1019,38 @@ run_entry() {
             *)            GOAL_ACHIEVED="false" ;;
         esac
         echo "*** [$ENTRY_ID] scenario branch '$SCENARIO_BRANCH_VAL' latest build state: $FINAL_BUILD_STATE (goal_achieved: $GOAL_ACHIEVED)"
+    fi
+    # Pipeline-creation entries (PIPELINE_NAME in the vars file) achieved their
+    # goal when the pipeline the agent was told to create exists in the entry's
+    # org (ORG_SLUG, last value wins) and its latest build passed. A missing
+    # pipeline or one with no builds is a miss; only an API failure stays
+    # unknown.
+    local PIPELINE_NAME_VAL ENTRY_ORG_SLUG
+    PIPELINE_NAME_VAL="$(awk -F= '$1 == "PIPELINE_NAME" { v = substr($0, index($0, "=") + 1) } END { print v }' "$VARS_FILE")"
+    ENTRY_ORG_SLUG="$(awk -F= '$1 == "ORG_SLUG" { v = substr($0, index($0, "=") + 1) } END { print v }' "$VARS_FILE")"
+    if [[ -z "$SCENARIO_BRANCH_VAL" && -n "$PIPELINE_NAME_VAL" ]]; then
+        local CREATED_SLUG BUILDS_JSON BUILDS_HTTP BUILD_COUNT=0
+        # Buildkite derives the slug by lowercasing and hyphenating the name.
+        CREATED_SLUG="$(tr '[:upper:]' '[:lower:]' <<<"$PIPELINE_NAME_VAL" | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')"
+        BUILDS_JSON="$(mktemp)"
+        BUILDS_HTTP="$(curl -sS --max-time 30 -o "$BUILDS_JSON" -w '%{http_code}' \
+            -H "Authorization: Bearer $ENTRY_TOKEN" \
+            "https://api.buildkite.com/v2/organizations/$ENTRY_ORG_SLUG/pipelines/$CREATED_SLUG/builds?per_page=100" || echo 000)"
+        case "$BUILDS_HTTP" in
+            200)
+                BUILD_COUNT="$(jq 'length' "$BUILDS_JSON" 2>/dev/null || echo 0)"
+                FINAL_BUILD_STATE="$(jq -r '.[0].state // "none"' "$BUILDS_JSON" 2>/dev/null || echo unknown)"
+                ;;
+            404) FINAL_BUILD_STATE="no_pipeline" ;;
+            *)   FINAL_BUILD_STATE="unknown" ;;
+        esac
+        rm -f "$BUILDS_JSON"
+        case "$FINAL_BUILD_STATE" in
+            passed)  GOAL_ACHIEVED="true" ;;
+            unknown) GOAL_ACHIEVED="unknown" ;;
+            *)       GOAL_ACHIEVED="false" ;;
+        esac
+        echo "*** [$ENTRY_ID] pipeline '$ENTRY_ORG_SLUG/$CREATED_SLUG': $BUILD_COUNT build(s), latest state: $FINAL_BUILD_STATE (goal_achieved: $GOAL_ACHIEVED)"
     fi
 
     # Both evaluators receive the complete pushed patch, never an excerpt.
@@ -1217,11 +1274,25 @@ if [[ -n "${DOT_IDS// }" ]]; then
     exit 1
 fi
 
+# EVAL_ENTRY runs just the entry with that id, e.g. one repo of a matrix set
+# in the New Build dialog's environment variables.
+if [[ -n "${EVAL_ENTRY:-}" ]]; then
+    MATRIX_JSON="$(jq -c --arg id "$EVAL_ENTRY" 'map(select(.id == $id))' <<<"$MATRIX_JSON")"
+    ENTRY_COUNT="$(jq 'length' <<<"$MATRIX_JSON")"
+    if [[ "$ENTRY_COUNT" -eq 0 ]]; then
+        echo "babystand: EVAL_ENTRY '$EVAL_ENTRY' matches no entry in $EVALS_CONFIG; ids: $(tr '\n' ' ' <<<"$ALL_IDS")" >&2
+        exit 1
+    fi
+    echo "*** EVAL_ENTRY: running only '$EVAL_ENTRY'"
+fi
+
 FAILED_ENTRIES=0
 for i in $(seq 0 $((ENTRY_COUNT - 1))); do
     entry="$(jq -c ".[$i]" <<<"$MATRIX_JSON")"
     # Never let one entry abort the rest of the matrix — but count failures so
-    # the build still goes red at the end.
+    # the build still goes red at the end. Entries with `repo` cd into their
+    # own clone, so every entry starts back in the shared one.
+    cd "$WORKDIR"
     run_entry "$entry" || { FAILED_ENTRIES=$((FAILED_ENTRIES + 1)); echo "WARNING: entry index $i failed" >&2; }
 done
 

@@ -89,6 +89,13 @@
 #                 BUILDKITE_API_TOKEN for this entry's run only; entries whose
 #                 named var is unset are skipped loudly. Default: the ambient
 #                 BUILDKITE_API_TOKEN.
+#   repo          Optional. A GitHub repo (owner/name) to clone fresh for this
+#                 entry; its scenario setup and agent run in that clone instead
+#                 of the shared EVAL_REPO_SLUG one. Adds the prompt vars
+#                 REPO_URL and PIPELINE_NAME (eval-<id>-<datetime>). Without a
+#                 SCENARIO_BRANCH, goal_achieved is then true when the
+#                 pipeline named PIPELINE_NAME in the entry's ORG_SLUG exists
+#                 and its latest build passed (see onboarding-evals.yaml).
 #   mode          Optional. How the agent reaches Buildkite: 'mcp' (default — the
 #                 MCP server under test, see mcp_version; bk is NOT available:
 #                 a stub `bk` first on PATH fails like a missing command) or

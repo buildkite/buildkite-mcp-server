@@ -164,6 +164,62 @@ class CliTokenTest(unittest.TestCase):
                     self.assertIn("skipping", output)
                     self.assertFalse(access_out.exists(), output)
 
+    def test_repo_entry_runs_in_its_own_clone_and_checks_the_created_pipeline(self):
+        for status, builds, expected in (
+            ("200", '[{"state":"passed"},{"state":"failed"}]', "latest state: passed (goal_achieved: true)"),
+            ("200", '[{"state":"failed"},{"state":"passed"}]', "latest state: failed (goal_achieved: false)"),
+            ("200", "[]", "latest state: none (goal_achieved: false)"),
+            ("404", "{}", "latest state: no_pipeline (goal_achieved: false)"),
+            ("500", "error", "latest state: unknown (goal_achieved: unknown)"),
+        ):
+            with self.subTest(status=status, builds=builds), self.harness() as (root, env):
+                for f in SCRIPTS.iterdir():
+                    if f.is_file():
+                        shutil.copy(f, root / "scripts")
+                (root / "prompts").mkdir()
+                (root / "prompts/p.md").write_text("{{.REPO_URL}} {{.PIPELINE_NAME}} {{.ORG_SLUG}}\n")
+                for path, body in (
+                    (root / "bin/git", '[[ "$1" == "clone" ]] && mkdir -p "$3"; exit 0'),
+                    (root / "bin/buildkite-mcp-server", "echo dev"),
+                    # Writes the builds response to curl's -o file and prints the status.
+                    (root / "bin/curl", 'echo "$*" > "$CURL_OUT"\n'
+                     'for a; do [[ "${prev:-}" == -o ]] && printf "%s" "$BUILDS" > "$a"; prev=$a; done\n'
+                     'printf "%s" "$STATUS"'),
+                    (root / "scripts/claude.sh", 'echo "agent-cwd=$PWD"; echo "agent-prompt=$(cat "$1")"'),
+                ):
+                    path.write_text("#!/bin/bash\n" + body + "\n")
+                    path.chmod(0o755)
+                env.update(ENTRY_TEST_TOKEN="write-test-token", STATUS=status, BUILDS=builds,
+                           CURL_OUT=str(root / "curl"), TMPDIR=str(root))
+                entry = {"id": "repo-check", "agent": "claude", "prompt": "p", "repo": "example/app",
+                         "scenario": {"vars": {"ORG_SLUG": "test-org"}}, "token_env": "ENTRY_TEST_TOKEN"}
+                result = self.run_harness(root, env, entry)
+                output = result.stdout + result.stderr
+                self.assertRegex(output, r"agent-cwd=.*/eval-entry-repo-check-\d{4}-\d\d-\d\d-\d{6}\n")
+                self.assertRegex(output, r"agent-prompt=https://github.com/example/app eval-repo-check-\S+ test-org")
+                self.assertRegex((root / "curl").read_text(),
+                                 r"Bearer write-test-token https://api.buildkite.com/v2/organizations/test-org"
+                                 r"/pipelines/eval-repo-check-\d{4}-\d\d-\d\d-\d{6}/builds")
+                self.assertIn(expected, output)
+
+    def test_eval_entry_runs_only_the_named_entry(self):
+        for selected, code, ran in (("second", 0, ["second"]), ("missing", 1, []), (None, 0, ["first", "second"])):
+            with self.subTest(selected=selected), self.harness() as (root, env):
+                # Each entry stops at its unset token, naming itself in the output.
+                matrix = [{"id": i, "agent": "claude", "token_env": "UNSET_TEST_TOKEN"} for i in ("first", "second")]
+                (root / "evals.json").write_text(json.dumps({"matrix": matrix}))
+                env.pop("UNSET_TEST_TOKEN", None)
+                if selected:
+                    env["EVAL_ENTRY"] = selected
+                result = subprocess.run(["bash", str(root / "scripts/babystand.sh")],
+                                        env=env, capture_output=True, text=True, timeout=15)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, code, output)
+                for i in ("first", "second"):
+                    (self.assertIn if i in ran else self.assertNotIn)(f"entry '{i}' requires", output)
+                if code:
+                    self.assertIn("matches no entry", output)
+
     def test_cursor_cloud_sends_toolsets_to_its_mcp_server(self):
         for toolsets, expected in ((None, "all"), ("user,builds,logs", "user,builds,logs")):
             with self.subTest(toolsets=toolsets), tempfile.TemporaryDirectory() as tmp:

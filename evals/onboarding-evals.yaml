@@ -1,0 +1,136 @@
+# First-pipeline eval matrix for the `onboarding-evals` organization: each
+# entry asks an agent to create a pipeline for a public repo with no
+# `.buildkite` directory and get its first build green. Same schema as
+# evals.yaml (see the field docs there). Run one entry per build with
+# EVALS_CONFIG=evals/onboarding-evals.yaml EVAL_ENTRY=<id>; in CI, set
+# EVAL_ENTRY in the New Build dialog's environment variables.
+#
+# Every entry uses the onboarding-evals write token and creates a pipeline
+# named eval-<id>-<datetime>, which is left in the org for review. goal_achieved
+# is true when that pipeline's latest build passed.
+#
+# Add a repo by copying an entry and changing id, repo and scenario.id. Compare
+# models or prompt variants by repeating an entry with a different id and
+# model or prompt.
+
+matrix:
+  - id: first-pipeline-node-express
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: expressjs/express
+    scenario:
+      id: expressjs-express
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  - id: first-pipeline-python-click
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: pallets/click
+    scenario:
+      id: pallets-click
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  - id: first-pipeline-go-cobra
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: spf13/cobra
+    scenario:
+      id: spf13-cobra
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  - id: first-pipeline-java-gson
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: google/gson
+    scenario:
+      id: google-gson
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  - id: first-pipeline-ruby-rack
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: rack/rack
+    scenario:
+      id: rack-rack
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  - id: first-pipeline-rust-anyhow
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: dtolnay/anyhow
+    scenario:
+      id: dtolnay-anyhow
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  - id: first-pipeline-dotnet-nuget
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: nethsix/packages-nuget-test
+    scenario:
+      id: nethsix-packages-nuget-test
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
+
+  # Model comparison: the same repo on a smaller model.
+  - id: first-pipeline-node-express-sonnet
+    agent: claude
+    model: claude-sonnet-5-5
+    mode: mcp
+    mode_params:
+      write_access: true
+    prompt: create-first-pipeline
+    repo: expressjs/express
+    scenario:
+      id: expressjs-express
+      vars:
+        ORG_SLUG: onboarding-evals
+    token_env: MCP_EVAL_FRAMEWORK_ONBOARDING_EVALS_ORG_WRITE_BUILDKITE_API_TOKEN
+    mcp_version: source
