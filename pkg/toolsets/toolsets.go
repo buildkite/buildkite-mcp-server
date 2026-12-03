@@ -1,6 +1,7 @@
 package toolsets
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -359,7 +360,14 @@ func newToolDef[In, Out any](toolFunc func() (mcp.Tool, mcp.ToolHandlerFor[In, O
 	return ToolDefinition{
 		Tool: tool,
 		Register: func(s *mcp.Server) {
-			mcp.AddTool(s, &tool, handler)
+			// Every server registers its tools here, so this check covers them all.
+			mcp.AddTool(s, &tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+				if errResult := buildkite.ValidatePathIdentifierArguments(req.Params.Arguments); errResult != nil {
+					var zero Out
+					return errResult, zero, nil
+				}
+				return handler(ctx, req, in)
+			})
 		},
 		RequiredScopes: scopes,
 	}
