@@ -60,12 +60,11 @@ else
     fi
 fi
 
-# check if GITHUB_USER is set
-if [[ -z "${GITHUB_USER:-}" ]]; then
-    echo "Skipping GHCR login as GITHUB_USER is not set"
+if [[ -z "${GHCR_USER:-}" ]]; then
+    echo "Skipping GHCR login as GHCR_USER is not set"
 else
     echo "--- :key: :github: Login to GHCR using ko"
-    echo "$GITHUB_TOKEN" | ko login ghcr.io --username "$GITHUB_USER" --password-stdin
+    printf '%s\n' "${GHCR_TOKEN:?GHCR login requires GHCR_TOKEN}" | ko login ghcr.io --username "$GHCR_USER" --password-stdin
     if [[ $? -ne 0 ]]; then
         echo "GitHub login failed"
         exit 1
