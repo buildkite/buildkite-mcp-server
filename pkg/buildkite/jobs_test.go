@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1190,65 +1191,80 @@ func TestCancelJob(t *testing.T) {
 // endpoint. Test through the real SDK, which parses and decodes the path.
 func TestJobHandlersRejectRedirectingIdentifiers(t *testing.T) {
 	tests := []struct {
-		name string
-		call func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, any, error)
+		name  string
+		field string
+		call  func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, any, error)
 	}{
-		{"list_jobs", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"list_jobs", "build_number", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := ListJobs()
 			return handler(ctx, req, ListJobsArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2fcancel?x="})
 		}},
-		{"get_job_by_org", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"get_job_by_org", "job_id", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := GetJob()
 			return handler(ctx, req, GetJobArgs{OrgSlug: "acme", JobID: "../other"})
 		}},
-		{"get_job_by_build", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"get_job_by_build", "pipeline_slug", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := GetJob()
 			return handler(ctx, req, GetJobArgs{OrgSlug: "acme", PipelineSlug: "web%2fother", BuildNumber: "123", JobID: "job-1"})
 		}},
-		{"get_job_concurrency", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"get_job_concurrency", "job_id", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := GetJobConcurrency()
 			return handler(ctx, req, GetJobConcurrencyArgs{OrgSlug: "acme", JobID: ".."})
 		}},
-		{"get_job_diagnostics", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"get_job_diagnostics", "org_slug", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := GetJobDiagnostics()
 			return handler(ctx, req, GetJobDiagnosticsArgs{OrgSlug: "acme/other", JobID: "job-1"})
 		}},
-		{"unblock_job", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"unblock_job", "build_number", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := UnblockJob()
 			return handler(ctx, req, UnblockJobArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2fcancel?x=", JobID: "job-1"})
 		}},
-		{"retry_job", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"retry_job", "build_number", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := RetryJob()
 			return handler(ctx, req, RetryJobArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2frebuild?x=", JobID: "job-1"})
 		}},
-		{"get_job_env", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"get_job_env", "job_id", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := GetJobEnvironmentVariables()
 			return handler(ctx, req, GetJobEnvironmentVariablesArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123", JobID: "job-1?x="})
 		}},
-		{"retry_failed_jobs", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+		{"retry_failed_jobs", "build_number", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
 			_, handler, _ := RetryFailedJobs()
 			return handler(ctx, req, RetryFailedJobsArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123%2fcancel?x="})
+		}},
+		// The request path is escaped with url.PathEscape, but go-buildkite decodes
+		// it again, so this would send GET .../jobs/job-1/../../../../other/....
+		{"get_job_error_tail", "job_id", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJobErrorTail()
+			return handler(ctx, req, GetJobErrorTailArgs{OrgSlug: "acme", PipelineSlug: "web", BuildNumber: "123", JobID: "job-1/../../../../other"})
+		}},
+		// Identifiers parsed from a URL are checked before the step lookup lists jobs.
+		{"get_job_error_tail_url", "pipeline_slug", func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, any, error) {
+			_, handler, _ := GetJobErrorTail()
+			return handler(ctx, req, GetJobErrorTailArgs{URL: "https://buildkite.com/acme/%2E%2E/builds/123?sid=0190f2a1-0000-4000-8000-000000000001"})
 		}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			requests := make(chan struct{}, 1)
+			var requests atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests <- struct{}{}
+				requests.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{}`))
 			}))
 			t.Cleanup(srv.Close)
 			client, err := buildkite.NewOpts(buildkite.WithTokenAuth("fake-token"), buildkite.WithBaseURL(srv.URL))
 			require.NoError(t, err)
-			ctx := ContextWithDeps(context.Background(), ToolDependencies{JobsClient: client.Jobs})
+			ctx := ContextWithDeps(context.Background(), ToolDependencies{
+				JobsClient:          client.Jobs,
+				ProgramStatusClient: &BuildkiteClientAdapter{Client: client},
+			})
 
 			result, _, err := tt.call(ctx, createMCPRequest(t, nil))
 			require.NoError(t, err)
 			require.True(t, result.IsError)
-			require.Contains(t, getTextResult(t, result).Text, "may contain only")
-			require.Empty(t, requests, "a rejected identifier must not make an API request")
+			require.Contains(t, getTextResult(t, result).Text, "'"+tt.field+"' may contain only")
+			require.Zero(t, requests.Load(), "a rejected identifier must not make an API request")
 		})
 	}
 }
