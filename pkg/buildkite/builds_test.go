@@ -86,10 +86,12 @@ func TestGetBuild(t *testing.T) {
 				assert.Equal("pipeline", pipeline)
 				assert.Equal("1", id)
 				return buildkite.Build{
-					ID:     "123",
-					Number: 1,
-					State:  "passed",
-					Branch: "main",
+					ID:           "123",
+					Number:       1,
+					State:        "canceled",
+					Branch:       "gh-readonly-queue/main/pr-42-abcdef",
+					MergeQueue:   &buildkite.MergeQueue{BaseBranch: "main"},
+					CancelReason: stringPtr("merge_group_destroyed"),
 					Env: map[string]any{
 						"SECRET_TOKEN": "redacted",
 					},
@@ -138,7 +140,10 @@ func TestGetBuild(t *testing.T) {
 		text := getTextResult(t, result).Text
 		requireJSONPathEqual(t, text, "123", "id")
 		requireJSONPathEqual(t, text, 1, "number")
-		requireJSONPathEqual(t, text, "passed", "state")
+		requireJSONPathEqual(t, text, "canceled", "state")
+		requireJSONPathEqual(t, text, "gh-readonly-queue/main/pr-42-abcdef", "branch")
+		requireJSONPathEqual(t, text, "main", "merge_queue", "base_branch")
+		requireJSONPathEqual(t, text, "merge_group_destroyed", "cancel_reason")
 		// Build detail keeps the full creator, unlike list summaries.
 		requireJSONPathEqual(t, text, "user-uuid", "creator", "id")
 		requireJSONPathEqual(t, text, "https://example.com/a.png", "creator", "avatar_url")
@@ -202,6 +207,8 @@ func TestGetBuild(t *testing.T) {
 		requireJSONPathEqual(t, getTextResult(t, result).Text, []any{}, "annotations")
 		requireJSONPathEqual(t, getTextResult(t, result).Text, "metadata", "meta_data", "body")
 		assert.NotContains(getTextResult(t, result).Text, `"annotations_truncated"`)
+		assert.NotContains(getTextResult(t, result).Text, `"merge_queue"`)
+		assert.NotContains(getTextResult(t, result).Text, `"cancel_reason"`)
 	})
 
 	t.Run("AnnotationAPIError", func(t *testing.T) {
@@ -277,7 +284,12 @@ func TestListBuilds(t *testing.T) {
 			ListByPipelineFunc: func(ctx context.Context, org string, pipeline string, opt *buildkite.BuildsListOptions) ([]buildkite.Build, *buildkite.Response, error) {
 				capturedOptions = opt
 				return []buildkite.Build{
-					{ID: "123", Number: 1, State: "running", CreatedAt: &buildkite.Timestamp{}},
+					{
+						ID: "123", Number: 1, State: "canceled", CreatedAt: &buildkite.Timestamp{},
+						Branch:       "gh-readonly-queue/main/pr-42-abcdef",
+						MergeQueue:   &buildkite.MergeQueue{BaseBranch: "main"},
+						CancelReason: stringPtr("merge_group_destroyed"),
+					},
 				}, &buildkite.Response{
 					Response: &http.Response{StatusCode: 200},
 				}, nil
@@ -296,7 +308,9 @@ func TestListBuilds(t *testing.T) {
 		text := getTextResult(t, result).Text
 		requireJSONPathEqual(t, text, "", "headers", "Link")
 		requireJSONPathEqual(t, text, "123", "items", 0, "id")
-		requireJSONPathEqual(t, text, "running", "items", 0, "state")
+		requireJSONPathEqual(t, text, "canceled", "items", 0, "state")
+		requireJSONPathEqual(t, text, "main", "items", 0, "merge_queue", "base_branch")
+		requireJSONPathEqual(t, text, "merge_group_destroyed", "items", 0, "cancel_reason")
 		assert.NotContains(text, `"job_summary"`)
 		assert.NotContains(text, `"jobs":`)
 
@@ -394,12 +408,14 @@ func TestListBuilds(t *testing.T) {
 				assert.Equal("org", org)
 				return []buildkite.Build{
 					{
-						ID: "123", Number: 1, State: "passed", CreatedAt: &buildkite.Timestamp{},
-						URL:        "https://api.buildkite.com/v2/organizations/pipelines/pipelines/web-app/builds/1",
-						Creator:    buildkite.Creator{ID: "user-uuid", Name: "Jane", Email: "jane@example.com", AvatarURL: "https://example.com/a.png"},
-						FinishedAt: buildkite.NewTimestamp(time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)),
+						ID: "123", Number: 1, State: "canceled", CreatedAt: &buildkite.Timestamp{},
+						URL:          "https://api.buildkite.com/v2/organizations/pipelines/pipelines/web-app/builds/1",
+						Creator:      buildkite.Creator{ID: "user-uuid", Name: "Jane", Email: "jane@example.com", AvatarURL: "https://example.com/a.png"},
+						FinishedAt:   buildkite.NewTimestamp(time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)),
+						MergeQueue:   &buildkite.MergeQueue{BaseBranch: "release"},
+						CancelReason: stringPtr("user_canceled_via_api"),
 					},
-					{ID: "456", Number: 2, State: "running", CreatedAt: &buildkite.Timestamp{}},
+					{ID: "456", Number: 2, State: "running", Branch: "gh-readonly-queue/release/pr-43-fedcba", CreatedAt: &buildkite.Timestamp{}},
 				}, &buildkite.Response{
 					Response: &http.Response{StatusCode: 200},
 				}, nil
@@ -424,6 +440,8 @@ func TestListBuilds(t *testing.T) {
 		requireJSONPathEqual(t, text, "user-uuid", "items", 0, "creator", "id")
 		requireJSONPathEqual(t, text, "jane@example.com", "items", 0, "creator", "email")
 		requireJSONPathEqual(t, text, "2026-10-01T12:00:00Z", "items", 0, "finished_at")
+		requireJSONPathEqual(t, text, "release", "items", 0, "merge_queue", "base_branch")
+		requireJSONPathEqual(t, text, "user_canceled_via_api", "items", 0, "cancel_reason")
 		assert.NotContains(text, "avatar_url")
 
 		// A build with no creator or finish time omits them rather than
@@ -435,6 +453,8 @@ func TestListBuilds(t *testing.T) {
 		assert.Len(parsed.Items, 2)
 		assert.NotContains(parsed.Items[1], "creator")
 		assert.NotContains(parsed.Items[1], "finished_at")
+		assert.NotContains(parsed.Items[1], "merge_queue")
+		assert.NotContains(parsed.Items[1], "cancel_reason")
 	})
 
 	t.Run("APIError", func(t *testing.T) {
