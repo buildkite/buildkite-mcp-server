@@ -143,6 +143,9 @@ func RetryFailedJobs() (mcp.Tool, mcp.ToolHandlerFor[RetryFailedJobsArgs, any], 
 				attribute.String("build_number", args.BuildNumber),
 				attribute.Bool("dry_run", args.DryRun),
 			)
+			if errResult := validateJobIdentifiers(args.OrgSlug, args.PipelineSlug, args.BuildNumber); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			deps := DepsFromContext(ctx)
 			jobs, err := listFailedJobs(ctx, deps.JobsClient, args)
