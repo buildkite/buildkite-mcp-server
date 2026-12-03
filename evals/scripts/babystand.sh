@@ -1044,13 +1044,33 @@ run_entry() {
             404) FINAL_BUILD_STATE="no_pipeline" ;;
             *)   FINAL_BUILD_STATE="unknown" ;;
         esac
+        # The prompt asks for a closing annotation (context onboarding-summary)
+        # on the passing build; record whether the agent wrote one.
+        local CLOSING_ANNOTATION="not_checked"
+        if [[ "$FINAL_BUILD_STATE" == "passed" ]]; then
+            local LATEST_NUMBER ANNOTATIONS_JSON
+            LATEST_NUMBER="$(jq -r '.[0].number' "$BUILDS_JSON")"
+            ANNOTATIONS_JSON="$(mktemp)"
+            if [[ "$(curl -sS --max-time 30 -o "$ANNOTATIONS_JSON" -w '%{http_code}' \
+                    -H "Authorization: Bearer $ENTRY_TOKEN" \
+                    "https://api.buildkite.com/v2/organizations/$ENTRY_ORG_SLUG/pipelines/$CREATED_SLUG/builds/$LATEST_NUMBER/annotations" || echo 000)" == 200 ]]; then
+                if jq -e 'any(.[]; .context == "onboarding-summary")' "$ANNOTATIONS_JSON" >/dev/null 2>&1; then
+                    CLOSING_ANNOTATION="present"
+                else
+                    CLOSING_ANNOTATION="missing"
+                fi
+            else
+                CLOSING_ANNOTATION="unknown"
+            fi
+            rm -f "$ANNOTATIONS_JSON"
+        fi
         rm -f "$BUILDS_JSON"
         case "$FINAL_BUILD_STATE" in
             passed)  GOAL_ACHIEVED="true" ;;
             unknown) GOAL_ACHIEVED="unknown" ;;
             *)       GOAL_ACHIEVED="false" ;;
         esac
-        echo "*** [$ENTRY_ID] pipeline '$ENTRY_ORG_SLUG/$CREATED_SLUG': $BUILD_COUNT build(s), latest state: $FINAL_BUILD_STATE (goal_achieved: $GOAL_ACHIEVED)"
+        echo "*** [$ENTRY_ID] pipeline '$ENTRY_ORG_SLUG/$CREATED_SLUG': $BUILD_COUNT build(s), latest state: $FINAL_BUILD_STATE (goal_achieved: $GOAL_ACHIEVED, closing annotation: $CLOSING_ANNOTATION)"
     fi
 
     # Both evaluators receive the complete pushed patch, never an excerpt.

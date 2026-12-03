@@ -165,12 +165,17 @@ class CliTokenTest(unittest.TestCase):
                     self.assertFalse(access_out.exists(), output)
 
     def test_repo_entry_runs_in_its_own_clone_and_checks_the_created_pipeline(self):
-        for status, builds, expected in (
-            ("200", '[{"state":"passed"},{"state":"failed"}]', "latest state: passed (goal_achieved: true)"),
-            ("200", '[{"state":"failed"},{"state":"passed"}]', "latest state: failed (goal_achieved: false)"),
-            ("200", "[]", "latest state: none (goal_achieved: false)"),
-            ("404", "{}", "latest state: no_pipeline (goal_achieved: false)"),
-            ("500", "error", "latest state: unknown (goal_achieved: unknown)"),
+        summary = '[{"context":"other"},{"context":"onboarding-summary"}]'
+        for status, builds, annotations, expected in (
+            ("200", '[{"state":"passed","number":2},{"state":"failed","number":1}]', summary,
+             "latest state: passed (goal_achieved: true, closing annotation: present)"),
+            ("200", '[{"state":"passed","number":2}]', '[{"context":"other"}]',
+             "latest state: passed (goal_achieved: true, closing annotation: missing)"),
+            ("200", '[{"state":"failed","number":2},{"state":"passed","number":1}]', summary,
+             "latest state: failed (goal_achieved: false, closing annotation: not_checked)"),
+            ("200", "[]", summary, "latest state: none (goal_achieved: false, closing annotation: not_checked)"),
+            ("404", "{}", summary, "latest state: no_pipeline (goal_achieved: false, closing annotation: not_checked)"),
+            ("500", "error", summary, "latest state: unknown (goal_achieved: unknown, closing annotation: not_checked)"),
         ):
             with self.subTest(status=status, builds=builds), self.harness() as (root, env):
                 for f in SCRIPTS.iterdir():
@@ -181,16 +186,19 @@ class CliTokenTest(unittest.TestCase):
                 for path, body in (
                     (root / "bin/git", '[[ "$1" == "clone" ]] && mkdir -p "$3"; exit 0'),
                     (root / "bin/buildkite-mcp-server", "echo dev"),
-                    # Writes the builds response to curl's -o file and prints the status.
-                    (root / "bin/curl", 'echo "$*" > "$CURL_OUT"\n'
-                     'for a; do [[ "${prev:-}" == -o ]] && printf "%s" "$BUILDS" > "$a"; prev=$a; done\n'
-                     'printf "%s" "$STATUS"'),
+                    # Writes the builds (or, for the passing build, its annotations)
+                    # response to curl's -o file and prints the status.
+                    (root / "bin/curl", 'body=$BUILDS code=$STATUS\n'
+                     'if [[ "$*" == */annotations ]]; then body=$ANNOTATIONS code=200; echo "$*" > "$CURL_OUT.annotations"\n'
+                     'else echo "$*" > "$CURL_OUT"; fi\n'
+                     'for a; do [[ "${prev:-}" == -o ]] && printf "%s" "$body" > "$a"; prev=$a; done\n'
+                     'printf "%s" "$code"'),
                     (root / "scripts/claude.sh", 'echo "agent-cwd=$PWD"; echo "agent-prompt=$(cat "$1")"'),
                 ):
                     path.write_text("#!/bin/bash\n" + body + "\n")
                     path.chmod(0o755)
                 env.update(ENTRY_TEST_TOKEN="write-test-token", STATUS=status, BUILDS=builds,
-                           CURL_OUT=str(root / "curl"), TMPDIR=str(root))
+                           ANNOTATIONS=annotations, CURL_OUT=str(root / "curl"), TMPDIR=str(root))
                 entry = {"id": "repo-check", "agent": "claude", "prompt": "p", "repo": "example/app",
                          "scenario": {"vars": {"ORG_SLUG": "test-org"}}, "token_env": "ENTRY_TEST_TOKEN"}
                 result = self.run_harness(root, env, entry)
@@ -200,6 +208,9 @@ class CliTokenTest(unittest.TestCase):
                 self.assertRegex((root / "curl").read_text(),
                                  r"Bearer write-test-token https://api.buildkite.com/v2/organizations/test-org"
                                  r"/pipelines/eval-repo-check-\d{4}-\d\d-\d\d-\d{6}/builds")
+                if "not_checked" not in expected:
+                    # The annotations of the latest (passing) build, not an older one.
+                    self.assertRegex((root / "curl.annotations").read_text(), r"/builds/2/annotations$")
                 self.assertIn(expected, output)
 
     def test_eval_entry_runs_only_the_named_entry(self):
