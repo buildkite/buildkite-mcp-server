@@ -2,10 +2,6 @@ package buildkite
 
 import (
 	"context"
-	"fmt"
-	"maps"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
@@ -194,7 +190,7 @@ func ListJobs() (mcp.Tool, mcp.ToolHandlerFor[ListJobsArgs, any], []string) {
 			if args.After != "" && args.Before != "" {
 				return utils.NewToolResultError("'after' and 'before' are mutually exclusive; provide at most one"), nil, nil
 			}
-			if errResult := validateJobIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber}); errResult != nil {
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber}); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -288,7 +284,7 @@ func GetJob() (mcp.Tool, mcp.ToolHandlerFor[GetJobArgs, any], []string) {
 				identifiers["pipeline_slug"] = args.PipelineSlug
 				identifiers["build_number"] = args.BuildNumber
 			}
-			if errResult := validateJobIdentifiers(identifiers); errResult != nil {
+			if errResult := validatePathIdentifiers(identifiers); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -339,7 +335,7 @@ func GetJobConcurrency() (mcp.Tool, mcp.ToolHandlerFor[GetJobConcurrencyArgs, an
 				attribute.String("org_slug", args.OrgSlug),
 				attribute.String("job_id", args.JobID),
 			)
-			if errResult := validateJobIdentifiers(map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}); errResult != nil {
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -378,7 +374,7 @@ func GetJobDiagnostics() (mcp.Tool, mcp.ToolHandlerFor[GetJobDiagnosticsArgs, an
 				attribute.String("job_id", args.JobID),
 				attribute.String("include", args.Include),
 			)
-			if errResult := validateJobIdentifiers(map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}); errResult != nil {
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -431,7 +427,7 @@ func UnblockJob() (mcp.Tool, mcp.ToolHandlerFor[UnblockJobArgs, any], []string) 
 				attribute.String("build_number", args.BuildNumber),
 				attribute.String("job_id", args.JobID),
 			)
-			if errResult := validateJobIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -480,7 +476,7 @@ func RetryJob() (mcp.Tool, mcp.ToolHandlerFor[RetryJobArgs, any], []string) {
 				attribute.String("build_number", args.BuildNumber),
 				attribute.String("job_id", args.JobID),
 			)
-			if errResult := validateJobIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -492,23 +488,6 @@ func RetryJob() (mcp.Tool, mcp.ToolHandlerFor[RetryJobArgs, any], []string) {
 
 			return mcpTextResult(span, &job)
 		}, []string{"retry_builds"}
-}
-
-var jobIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-// validateJobIdentifiers checks path identifiers keyed by argument name, such
-// as "org_slug". go-buildkite parses formatted paths as URLs, so delimiters
-// and dot segments in an identifier can redirect a job request to another API
-// endpoint.
-func validateJobIdentifiers(identifiers map[string]string) *mcp.CallToolResult {
-	// Sort so the error names the same argument on every call.
-	for _, name := range slices.Sorted(maps.Keys(identifiers)) {
-		value := identifiers[name]
-		if !jobIdentifierPattern.MatchString(value) || value == "." || value == ".." {
-			return utils.NewToolResultError(fmt.Sprintf("'%s' may contain only letters, digits, '-', '_' and '.', and must not be '.' or '..'; got %q", name, value))
-		}
-	}
-	return nil
 }
 
 // CancelJobArgs struct for typed parameters
@@ -548,7 +527,7 @@ func CancelJob() (mcp.Tool, mcp.ToolHandlerFor[CancelJobArgs, any], []string) {
 				identifiers["pipeline_slug"] = args.PipelineSlug
 				identifiers["build_number"] = args.BuildNumber
 			}
-			if errResult := validateJobIdentifiers(identifiers); errResult != nil {
+			if errResult := validatePathIdentifiers(identifiers); errResult != nil {
 				return errResult, nil, nil
 			}
 
@@ -599,7 +578,7 @@ func GetJobEnvironmentVariables() (mcp.Tool, mcp.ToolHandlerFor[GetJobEnvironmen
 				attribute.String("build_number", args.BuildNumber),
 				attribute.String("job_id", args.JobID),
 			)
-			if errResult := validateJobIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
 				return errResult, nil, nil
 			}
 

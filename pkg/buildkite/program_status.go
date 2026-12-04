@@ -165,13 +165,14 @@ func GetJobErrorTail() (mcp.Tool, mcp.ToolHandlerFor[GetJobErrorTailArgs, any], 
 		} else if target.org == "" || target.pipeline == "" || target.buildNumber == "" || (target.jobID == "") == (target.stepID == "") {
 			return utils.NewToolResultError("pass url, or pass org_slug, pipeline_slug, and build_number with exactly one of job_id or step_id"), nil, nil
 		}
-		// Escaping the request path with url.PathEscape does not stop a '/' in an
-		// identifier: go-buildkite decodes the path again before sending it.
+		// The registration check in pkg/toolsets does not see identifiers parsed
+		// from url, and url.PathEscape does not stop a '/': go-buildkite decodes
+		// the path again.
 		identifiers := map[string]string{"org_slug": target.org, "pipeline_slug": target.pipeline, "build_number": target.buildNumber}
 		if target.jobID != "" {
 			identifiers["job_id"] = target.jobID
 		}
-		if errResult := validateJobIdentifiers(identifiers); errResult != nil {
+		if errResult := validatePathIdentifiers(identifiers); errResult != nil {
 			return errResult, nil, nil
 		}
 
