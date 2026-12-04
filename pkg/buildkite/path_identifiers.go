@@ -38,9 +38,10 @@ func isPathIdentifier(name string) bool {
 
 // ValidatePathIdentifierArguments checks a tool call's raw arguments and
 // returns an error result when a path identifier argument could redirect the
-// call's API request. Empty values pass, because optional arguments use them to
-// mean omitted.
-func ValidatePathIdentifierArguments(arguments json.RawMessage) *mcp.CallToolResult {
+// call's API request. required lists the tool's required arguments: an empty
+// required identifier is rejected, because it leaves an empty path segment,
+// while an empty optional one passes, because it means omitted.
+func ValidatePathIdentifierArguments(arguments json.RawMessage, required []string) *mcp.CallToolResult {
 	if len(arguments) == 0 {
 		return nil
 	}
@@ -52,7 +53,7 @@ func ValidatePathIdentifierArguments(arguments json.RawMessage) *mcp.CallToolRes
 	}
 	identifiers := map[string]string{}
 	for name, value := range args {
-		if s, ok := value.(string); ok && s != "" && isPathIdentifier(name) {
+		if s, ok := value.(string); ok && isPathIdentifier(name) && (s != "" || slices.Contains(required, name)) {
 			identifiers[name] = s
 		}
 	}

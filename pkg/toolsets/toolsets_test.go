@@ -1455,25 +1455,33 @@ func TestRegisteredToolsRejectRedirectingPathIdentifiers(t *testing.T) {
 				}
 				continue
 			}
-			checked++
-			args := map[string]any{}
-			for _, r := range required {
-				args[r.(string)] = validValue(properties[r.(string)].(map[string]any))
+			values := []string{"x/../y"}
+			if slices.Contains(required, any(name)) {
+				// An empty required identifier leaves an empty path segment, such as
+				// PATCH .../pipelines/ instead of .../pipelines/web.
+				values = append(values, "")
 			}
-			args[name] = "x/../y"
-			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
-			require.NoError(t, err, "%s %s", tool.Name, name)
-			require.True(t, result.IsError, "%s %s", tool.Name, name)
-			text := result.Content[0].(*mcp.TextContent).Text
-			if pattern, ok := property.(map[string]any)["pattern"]; ok {
-				// A schema pattern rejects the value before the handler wrapper runs.
-				require.Contains(t, text, fmt.Sprintf("does not match regular expression %q", pattern), tool.Name)
-			} else {
-				require.Contains(t, text, "'"+name+"' may contain only", tool.Name)
+			for _, value := range values {
+				checked++
+				args := map[string]any{}
+				for _, r := range required {
+					args[r.(string)] = validValue(properties[r.(string)].(map[string]any))
+				}
+				args[name] = value
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
+				require.NoError(t, err, "%s %s=%q", tool.Name, name, value)
+				require.True(t, result.IsError, "%s %s=%q", tool.Name, name, value)
+				text := result.Content[0].(*mcp.TextContent).Text
+				if pattern, ok := property.(map[string]any)["pattern"]; ok {
+					// A schema pattern rejects the value before the handler wrapper runs.
+					require.Contains(t, text, fmt.Sprintf("does not match regular expression %q", pattern), tool.Name)
+				} else {
+					require.Contains(t, text, "'"+name+"' may contain only", "%s %s=%q", tool.Name, name, value)
+				}
 			}
 		}
 	}
-	require.Greater(t, checked, 200)
+	require.Greater(t, checked, 400)
 
 	// Optional arguments use "" to mean omitted, so "" reaches the tool, which
 	// here reports its missing client.
