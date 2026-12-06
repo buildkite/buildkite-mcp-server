@@ -235,7 +235,8 @@ matrix:
     agent: claude
     model: claude-opus-4-8
     mode: mcp
-    mode_params: {}
+    mode_params:
+      toolsets: all,program_status
     prompt: red-to-green-comment-only
     scenario:
       id: buildkite-255478
