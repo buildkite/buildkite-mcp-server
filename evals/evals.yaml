@@ -238,9 +238,9 @@ matrix:
     mode_params: {}
     prompt: red-to-green-comment-only
     scenario:
-      id: buildkite-204234
+      id: buildkite-255478
       vars:
-        BUILD_URL: https://buildkite.com/buildkite/buildkite/builds/204234
+        BUILD_URL: https://buildkite.com/buildkite/buildkite/builds/255478
     # The build above lives in the `buildkite` org, not the default eval org.
     token_env: MCP_EVAL_FRAMEWORK_BUILDKITE_ORG_BUILDKITE_API_TOKEN
     mcp_version: source
