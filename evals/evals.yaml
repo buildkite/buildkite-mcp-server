@@ -263,6 +263,45 @@ matrix:
   #       BUILD_URL: https://buildkite.com/buildkite/buildkite/builds/204234
   #   token_env: MCP_EVAL_FRAMEWORK_BUILDKITE_ORG_BUILDKITE_API_TOKEN
 
+  # Single-job diagnosis pair: the same failed job diagnosed with the default
+  # toolsets (all) and with the opt-in program_status toolset added, to measure
+  # whether enabling it (its tool plus its server instructions) helps. The
+  # prompt names no tool. Diagnosis-only (no setup, no push); JOB_URL is the
+  # only parameter, so the pair is compared via its runs/ bundles.
+  # UNCOMMENT: needs a failed job whose build emits program status. Set JOB_URL
+  #            to that job's browser URL (build URL plus #<job-uuid>, or
+  #            .../builds/<n>/jobs/<job-uuid>). Use a job URL, not a step
+  #            (?sid=) URL: a step can have several jobs. Keep JOB_URL identical
+  #            in both entries and replace scenario.id with a stable name for
+  #            that job; both values below are placeholders.
+  #            If the job is outside the default eval org, add token_env naming
+  #            that org's token (MCP_EVAL_FRAMEWORK_<ORG>_ORG_BUILDKITE_API_TOKEN)
+  #            to both entries.
+  # - id: diagnose-job
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params: {}
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: anothertest-<build>-<job>
+  #     vars:
+  #       JOB_URL: https://buildkite.com/anothertest/<pipeline>/builds/<build>#<job-uuid>
+  #   mcp_version: source
+  #
+  # - id: diagnose-job-program-status
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params:
+  #     toolsets: all,program_status
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: anothertest-<build>-<job>
+  #     vars:
+  #       JOB_URL: https://buildkite.com/anothertest/<pipeline>/builds/<build>#<job-uuid>
+  #   mcp_version: source
+
   # A no-build scenario: analyze an existing build and propose speedups. Produces
   # only a written proposal — no git push, no new Buildkite build — so it is
   # compared purely via its runs/ bundle.
