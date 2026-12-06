@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -707,7 +709,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 	registry.RegisterToolsets(builtin)
 
 	// Check that expected toolsets are registered
-	expectedToolsets := []string{"clusters", "cluster_secrets", "cache_registries", "agents", "pipelines", "builds", "retries", "artifacts", "logs", "tests", "annotations", "investigations", "user", "repository_connections", "skills"}
+	expectedToolsets := []string{"clusters", "cluster_secrets", "cache_registries", "agents", "pipelines", "builds", "retries", "artifacts", "logs", "tests", "annotations", "investigations", "user", "repository_connections", "usage", "skills"}
 	for _, name := range expectedToolsets {
 		_, exists := registry.Get(name)
 		assert.True(exists, "expected toolset %s to be registered", name)
@@ -736,7 +738,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 	assert.Len(investigations.Tools, 2)
 	assert.Equal("get_build_failure_summary", investigations.Tools[0].Tool.Name)
 	assert.Equal("compare_builds", investigations.Tools[1].Tool.Name)
-	assert.Equal([]string{"read_artifacts", "read_build_logs", "read_builds", "read_suites"}, investigations.GetRequiredScopes())
+	assert.Equal([]string{"read_build_logs", "read_builds", "read_suites"}, investigations.GetRequiredScopes())
 
 	assert.NoError(ValidateToolsets([]string{"packages"}))
 	assert.Equal([]string{"write_registries"}, registry.GetRequiredScopes([]string{"packages"}, false))
@@ -882,6 +884,29 @@ func TestOverlappingToolsets(t *testing.T) {
 	}
 }
 
+func TestOptInToolsetsAreLeftOutOfAll(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+	names := func(tools []ToolDefinition) []string {
+		var out []string
+		for _, tool := range tools {
+			out = append(out, tool.Tool.Name)
+		}
+		return out
+	}
+
+	require.NotContains(t, names(registry.GetEnabledTools([]string{ToolsetAll}, false)), "get_job_error_tail")
+	require.Contains(t, names(registry.GetEnabledTools([]string{ToolsetAll}, false)), "tail_logs")
+	require.Contains(t, names(registry.GetEnabledTools([]string{ToolsetAll, ToolsetProgramStatus}, true)), "get_job_error_tail")
+	require.Contains(t, names(registry.GetEnabledTools([]string{ToolsetAll, ToolsetProgramStatus}, true)), "tail_logs")
+	require.Equal(t, []string{"get_job_error_tail"}, names(registry.GetEnabledTools([]string{ToolsetProgramStatus}, false)))
+
+	require.False(t, IsToolsetEnabled([]string{ToolsetAll}, ToolsetProgramStatus))
+	require.True(t, IsToolsetEnabled([]string{ToolsetAll, ToolsetProgramStatus}, ToolsetProgramStatus))
+	require.NotContains(t, AllToolsets(), ToolsetAll)
+	require.NotContains(t, AllToolsets(), ToolsetProgramStatus)
+}
+
 func TestToolsetExclusions(t *testing.T) {
 	registry := NewToolsetRegistry()
 	registry.RegisterToolsets(CreateBuiltinToolsets())
@@ -983,7 +1008,7 @@ func TestClusterSecretsToolset(t *testing.T) {
 	clusterSecrets, exists := registry.Get(ToolsetClusterSecrets)
 	assert.True(exists)
 
-	assert.Len(clusterSecrets.Tools, 3)
+	assert.Len(clusterSecrets.Tools, 4)
 	assert.Equal(
 		"get_cluster_secret",
 		clusterSecrets.Tools[0].Tool.Name,
@@ -996,6 +1021,8 @@ func TestClusterSecretsToolset(t *testing.T) {
 		"create_cluster_secret",
 		clusterSecrets.Tools[2].Tool.Name,
 	)
+	assert.Equal("update_cluster_secret", clusterSecrets.Tools[3].Tool.Name)
+	assert.Equal([]string{"write_secrets"}, clusterSecrets.Tools[3].RequiredScopes)
 
 	assert.Equal(
 		[]string{"read_secrets_details", "write_secrets"},
@@ -1024,6 +1051,88 @@ func TestClusterSecretsToolset(t *testing.T) {
 			true,
 		),
 	)
+}
+
+func TestUpdateClusterSecretThroughMCP(t *testing.T) {
+	const (
+		policyJSON  = `"- pipeline_slug: release\n  build_branch: main\n"`
+		metadata    = `{"id":"secret-id","key":"RELEASE_KEY","description":"Existing description","policy":` + policyJSON + `,"created_by":{},"organization":{}}`
+		identifiers = `{"org_slug":"acme","cluster_id":"cluster-id","secret_id":"secret-id"`
+		validArgs   = identifiers + `,"policy":` + policyJSON
+	)
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+	for _, tt := range []struct {
+		name     string
+		args     string
+		status   int
+		response string
+	}{
+		{name: "policy only", args: validArgs + `}`, status: http.StatusOK,
+			response: metadata[:len(metadata)-1] + `,"value":"synthetic redaction canary"}`},
+		{name: "missing policy", args: identifiers + `}`},
+		{name: "description not accepted", args: validArgs + `,"description":"new description"}`},
+		{name: "key not accepted", args: validArgs + `,"key":"NEW_KEY"}`},
+		{name: "value not accepted", args: validArgs + `,"value":"synthetic value"}`},
+		{name: "API rejection", args: validArgs + `}`, status: http.StatusUnprocessableEntity,
+			response: `{"message":"Invalid secret policy"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if tt.status == 0 {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.Equal(t, "/v2/organizations/acme/clusters/cluster-id/secrets/secret-id", r.URL.RequestURI())
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.JSONEq(t, `{"policy":`+policyJSON+`}`, string(body))
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.response)
+			}))
+			t.Cleanup(api.Close)
+			apiClient, err := buildkiteapi.NewOpts(buildkiteapi.WithBaseURL(api.URL + "/"))
+			require.NoError(t, err)
+			server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "test"}, nil)
+			server.AddReceivingMiddleware(buildkite.InjectDepsMiddleware(buildkite.ToolDependencies{ClusterSecretsClient: apiClient.ClusterSecrets}))
+			for _, tool := range registry.GetEnabledTools([]string{ToolsetClusterSecrets}, false) {
+				tool.Register(server)
+			}
+			serverTransport, clientTransport := mcp.NewInMemoryTransports()
+			serverSession, err := server.Connect(t.Context(), serverTransport, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = serverSession.Close() })
+			client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(t.Context(), clientTransport, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = client.Close() })
+
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+				Name:      "update_cluster_secret",
+				Arguments: json.RawMessage(tt.args),
+			})
+			require.NoError(t, err)
+			if tt.status == 0 {
+				require.True(t, result.IsError)
+				require.Zero(t, calls.Load(), "invalid arguments must not send a PUT")
+				return
+			}
+			require.Equal(t, int32(1), calls.Load())
+			require.Len(t, result.Content, 1)
+			content, ok := result.Content[0].(*mcp.TextContent)
+			require.True(t, ok)
+			if tt.status == http.StatusOK {
+				require.False(t, result.IsError)
+				require.JSONEq(t, metadata, content.Text)
+			} else {
+				require.True(t, result.IsError)
+				require.Contains(t, content.Text, "Invalid secret policy")
+			}
+		})
+	}
 }
 
 func TestCacheRegistriesToolset(t *testing.T) {
@@ -1061,6 +1170,16 @@ func TestRepositoryConnectionsToolset(t *testing.T) {
 	require.Equal(t, "list_repository_connections", readOnlyTools[0].Tool.Name)
 	require.Equal(t, "get_repository_connection", readOnlyTools[1].Tool.Name)
 	require.Equal(t, []string{"read_organization_repository_connections"}, registry.GetRequiredScopes([]string{ToolsetRepositoryConnections}, true))
+}
+
+func TestUsageToolset(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+
+	readOnlyTools := registry.GetEnabledTools([]string{ToolsetUsage}, true)
+	require.Len(t, readOnlyTools, 1)
+	require.Equal(t, "list_organization_usage", readOnlyTools[0].Tool.Name)
+	require.Equal(t, []string{"read_usages"}, registry.GetRequiredScopes([]string{ToolsetUsage}, true))
 }
 
 // Register the selected builtins, rather than individual handlers, so these
@@ -1257,4 +1376,137 @@ func TestPipelineGitHubWebhookProcessingSelectionAndSchemas(t *testing.T) {
 			require.Zero(t, requests.Load(), "listing and rejecting excluded tools must not contact the API")
 		})
 	}
+}
+
+// stringArgumentsOutsideRequestPaths lists every string argument name that
+// doesn't end in _slug, _id, _uuid or build_number. These values go into query
+// strings or request bodies, or never reach the API, so the identifier check
+// in ToolDefinition.Register doesn't cover them. A new string argument must
+// either use one of those endings, which the check covers, or be added here
+// after confirming it stays out of request paths.
+var stringArgumentsOutsideRequestPaths = []string{
+	"after", "before", "body", "body_format", "branch", "branch_configuration",
+	"cache_ttl", "color", "commit", "configuration", "context", "created_from",
+	"created_to", "creator", "cronline", "default_branch", "description",
+	"detail_level", "emoji", "finished_from", "from", "group_key", "hostname",
+	"include", "key", "label", "labels", "max_timestamp", "message",
+	"min_timestamp", "name", "note", "oidc_policy", "order", "owners", "pattern",
+	"period", "policy", "query", "repository", "repository_url",
+	"retry_agent_affinity", "scope", "scope_name", "sort", "sort_by", "state",
+	"step_key", "style", "tags", "time_period", "to", "value", "version",
+	"visibility", "yaml",
+	// list_organization_usage puts resource in the request path, but its schema
+	// limits it to a fixed set of values.
+	"resource",
+	// load_skill reads a guide bundled with the server and calls no API.
+	"skill_name",
+	// get_job_error_tail parses url and checks the identifiers it finds.
+	"url",
+}
+
+// Tools put slug, ID, UUID and build number arguments into request paths, where
+// a '/' or dot segment could redirect the request to another API endpoint.
+// Both the stdio server and the hosted server register tools through
+// ToolDefinition.Register, so every such argument must be rejected there,
+// before its tool runs. Every other string argument must be listed in
+// stringArgumentsOutsideRequestPaths, so a new one can't skip the check
+// unnoticed.
+func TestRegisteredToolsRejectRedirectingPathIdentifiers(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "test"}, nil)
+	registered := map[string]bool{}
+	for _, toolset := range CreateBuiltinToolsets() {
+		for _, tool := range toolset.Tools {
+			if !registered[tool.Tool.Name] {
+				registered[tool.Tool.Name] = true
+				tool.Register(server)
+			}
+		}
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = serverSession.Close() })
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(t.Context(), clientTransport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	tools, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+
+	// validValue returns a value the SDK's schema check accepts, so the call
+	// reaches the registered handler.
+	validValue := func(property map[string]any) any {
+		if enum, ok := property["enum"].([]any); ok {
+			return enum[0]
+		}
+		switch property["type"] {
+		case "integer", "number":
+			return 1
+		case "boolean":
+			return false
+		case "object":
+			return map[string]any{}
+		case "array":
+			return []any{}
+		}
+		return "a1"
+	}
+	// acceptsString reports whether the SDK's schema check lets a string through.
+	acceptsString := func(property map[string]any) bool {
+		switch typ := property["type"].(type) {
+		case string:
+			return typ == "string"
+		case []any:
+			return slices.Contains(typ, any("string"))
+		}
+		return true // a property without a type accepts any value
+	}
+
+	checked := 0
+	for _, tool := range tools.Tools {
+		schema := tool.InputSchema.(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		required, _ := schema["required"].([]any)
+		for name, property := range properties {
+			if !strings.HasSuffix(name, "_slug") && !strings.HasSuffix(name, "_id") && !strings.HasSuffix(name, "_uuid") && !strings.HasSuffix(name, "build_number") {
+				if acceptsString(property.(map[string]any)) {
+					require.True(t, slices.Contains(stringArgumentsOutsideRequestPaths, name),
+						"%s.%s takes a string that the identifier check doesn't cover. If it goes into a request path, name it *_slug, *_id, *_uuid or *build_number; otherwise add it to stringArgumentsOutsideRequestPaths", tool.Name, name)
+				}
+				continue
+			}
+			values := []string{"x/../y"}
+			if slices.Contains(required, any(name)) {
+				// An empty required identifier leaves an empty path segment, such as
+				// PATCH .../pipelines/ instead of .../pipelines/web.
+				values = append(values, "")
+			}
+			for _, value := range values {
+				checked++
+				args := map[string]any{}
+				for _, r := range required {
+					args[r.(string)] = validValue(properties[r.(string)].(map[string]any))
+				}
+				args[name] = value
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
+				require.NoError(t, err, "%s %s=%q", tool.Name, name, value)
+				require.True(t, result.IsError, "%s %s=%q", tool.Name, name, value)
+				text := result.Content[0].(*mcp.TextContent).Text
+				if pattern, ok := property.(map[string]any)["pattern"]; ok {
+					// A schema pattern rejects the value before the handler wrapper runs.
+					require.Contains(t, text, fmt.Sprintf("does not match regular expression %q", pattern), tool.Name)
+				} else {
+					require.Contains(t, text, "'"+name+"' may contain only", "%s %s=%q", tool.Name, name, value)
+				}
+			}
+		}
+	}
+	require.Greater(t, checked, 400)
+
+	// Optional arguments use "" to mean omitted, so "" reaches the tool, which
+	// here reports its missing client.
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_job_error_tail", Arguments: map[string]any{
+		"org_slug": "acme", "pipeline_slug": "web", "build_number": "1", "job_id": "job-1", "step_id": "",
+	}})
+	require.NoError(t, err)
+	require.Contains(t, result.Content[0].(*mcp.TextContent).Text, "isn't available on this server")
 }

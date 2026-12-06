@@ -52,6 +52,12 @@ The response preserves nulls, empty collections, resource references, limitation
 
 Known response fields are decoded into SDK types. Event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
 
+## Reading organization usage
+
+`list_organization_usage` is in the `usage` toolset and requires `read_usages` plus permission to view the organization's usage. It accepts `org_slug`, a `resource` such as `managed_tests`, `hosted_jobs` or `artifact_storage`, optional inclusive `from` and `to` dates (`YYYY-MM-DD`, given together), `page`, and `per_page` (default 100, up to 500).
+
+Each row is one UTC day of raw usage for the resource, split by pipeline, suite, registry, cluster or model where the resource records them. Rows are not billed amounts. Without dates, it returns the current billing period. The API returns not found until usage API access is enabled for the organization.
+
 ## Retrying builds with limited permissions
 
 The `retries` toolset supports investigating failures and retrying jobs without
@@ -187,6 +193,46 @@ Any change in `soft_failed` is reported as `state_changed`: transitions between 
 By default, up to three newly blocking failures include their last 20 log entries: `newly_failing` jobs first, then `state_changed` jobs that are now hard failures, such as a job that soft-failed in the baseline. Logs are bounded to 8 KiB of log content each. Set `include_logs: false` to omit logs. Log errors do not discard the comparison, except HTTP 401 authentication errors, which propagate through the server's reauthentication path. The tool requires `read_builds` and `read_build_logs` scopes. Use `get_build_failure_summary` or `tail_logs` to investigate further; a shared failing step does not establish a shared root cause or make a retry safe.
 
 Baseline discovery searches at most 500 candidates. If none is found, the response says no comparison was performed and asks for an explicit baseline. Job inventories are limited to 1,000 jobs per build; larger inventories return an error instead of misleading partial added/removed results. Output omissions are reported separately from the complete outcome counts.
+
+---
+
+## Inspecting Test Scheduler pools
+
+The read-only `tests` toolset includes three Test Scheduler tools:
+
+- `list_test_pools`: find pools for a pipeline/build, with optional
+  case-insensitive exact `key` filtering.
+- `get_test_pool`: inspect a pool's state, planning errors, retry/lease policies,
+  and optional planning details.
+- `get_test_pool_metrics`: read timestamped workload, attempt/result counts,
+  lease holds, and timing for one pool.
+
+These reads require `read_test_pool` and access to the build and suite, not
+`read_suites`. Scheduler must be enabled for the organization. The tools are
+available in read-only mode, but excluded from minimum-access mode.
+
+From a build URL, use `get_build` to obtain the build's `id` and `get_pipeline`
+to obtain the pipeline's `id`. These discovery calls need `read_builds` and
+`read_pipelines`, respectively. Pass those UUIDs as `build_uuid` and
+`pipeline_uuid`, with `org_slug`, to `list_test_pools`; use a returned `id` as
+`pool_uuid` for detail or metrics, retaining `build_uuid`. If discovery tools
+are not enabled, supply the UUIDs directly, not build numbers or pipeline slugs.
+
+Listing returns one page (default 30, maximum 100); no pages are fetched
+automatically. Continue with `after` or `before` from the returned cursor links,
+keeping the same pipeline, build, and key filters. Only accessible, unexpired,
+matching pools are listed; an empty page does not prove no pools exist.
+
+Metrics can lag recent writes and are unavailable after pool expiry. Scope
+conclusions to the pool's Scheduler-managed attempts at `observed_at`, not
+unique tests or the whole build. Neither `drained` nor zero active leases alone
+proves completion or success; use outstanding work and result counts. One
+snapshot cannot establish a stall or execution history. These tools do not
+mutate pools, upload entries, or manage leases.
+
+Local or self-hosted tool support does not establish hosted availability.
+Hosted use also requires a deployment exposing these tools and OAuth access
+with the required scopes.
 
 ---
 

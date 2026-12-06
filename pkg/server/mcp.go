@@ -64,6 +64,10 @@ func (cfg *ToolsetConfig) enabledTools(registry *toolsets.ToolsetRegistry) []too
 	return tools
 }
 
+func (cfg *ToolsetConfig) jobErrorTailEnabled() bool {
+	return !cfg.MinimumAccess && toolsets.IsToolsetEnabled(withoutToolsets(cfg.EnabledToolsets, cfg.DisabledToolsets), toolsets.ToolsetProgramStatus)
+}
+
 // WithOnUnauthorized registers a callback that fires when the Buildkite API returns a
 // 401. Library consumers use this to invalidate stored tokens and trigger reauth.
 func WithOnUnauthorized(cb func()) ToolsetOption {
@@ -101,6 +105,8 @@ type instructionSection struct {
 	text      string
 }
 
+const buildFailureSummaryIntro = "Build failure investigation: start with get_build_failure_summary."
+
 var instructionSections = []instructionSection{
 	{text: "This is the Buildkite MCP Server. It provides access to the Buildkite CI/CD API, enabling you to manage and inspect pipelines, builds, jobs, logs, clusters, tests, artifacts, and annotations."},
 	{
@@ -115,9 +121,14 @@ var instructionSections = []instructionSection{
 	{text: "Authorization: Tools available depend on the scopes and organization access granted to the configured API token. A 401 response means authentication failed for that request; check authentication securely. It does not establish a missing scope or why authentication failed, even when other reads succeed. Repeated failures establish repetition during those requests, not that a temporary failure is ruled out. A 403 response means the credentials were accepted but access was denied, commonly because the token lacks a required scope or organization access, or the user lacks permission. Distinguish a successful empty read from a failed or unqueried read: the latter leaves data unknown, not absent."},
 	{text: "Common pitfalls:\n\nbuild_number is a sequential integer string (e.g. \"42\"), not a UUID. Tools with a build_number parameter require this identifier, not the build's UUID id field. Parameters named build_uuid require the UUID instead."},
 	{
+		toolsets: []string{toolsets.ToolsetProgramStatus},
+		tools:    []string{"get_job_error_tail"},
+		text:     "Job failure investigation: for a specific job or step (a browser URL, sid, or job ID), start with get_job_error_tail. Pass the browser URL directly when you have it. If no failure record is available, fall back to the build summary or job logs.",
+	},
+	{
 		toolsets: []string{toolsets.ToolsetInvestigations},
 		tools:    []string{"get_build_failure_summary"},
-		text:     "Build failure investigation: start with get_build_failure_summary. It combines build state, blocking failed and canceled jobs, promised failures from running jobs, soft-failed jobs (listed after blocking failures and canceled jobs), bounded log tails, relevant annotations, and failed tests in one response; jobs that never ran (broken, waiting_failed, blocked_failed, unblocked_failed) fill the remaining max_jobs slots unless include_never_ran_jobs is false. Use the individual build, job, log, annotation, and test tools only when the summary identifies an area that needs deeper inspection.",
+		text:     buildFailureSummaryIntro + " It combines build state, blocking failed and canceled jobs, promised failures from running jobs, soft-failed jobs (listed after blocking failures and canceled jobs), bounded log tails, relevant annotations, and failed tests in one response; jobs that never ran (broken, waiting_failed, blocked_failed, unblocked_failed) fill the remaining max_jobs slots unless include_never_ran_jobs is false. Use the individual build, job, log, annotation, and test tools only when the summary identifies an area that needs deeper inspection.",
 	},
 	{
 		toolsets: []string{toolsets.ToolsetPipelines},
@@ -202,6 +213,7 @@ func buildkiteServerInstructions(cfg *ToolsetConfig) string {
 		}
 	}
 	enabledToolsets := withoutToolsets(cfg.EnabledToolsets, cfg.DisabledToolsets)
+	jobErrorTailEnabled := !cfg.MinimumAccess && toolsets.IsToolsetEnabled(enabledToolsets, toolsets.ToolsetProgramStatus)
 	parts := make([]string, 0, len(instructionSections))
 	for _, s := range instructionSections {
 		if s.writeOnly && (cfg.ReadOnly || cfg.MinimumAccess) {
@@ -213,7 +225,11 @@ func buildkiteServerInstructions(cfg *ToolsetConfig) string {
 		if len(s.toolsets) == 0 || slices.ContainsFunc(s.toolsets, func(name string) bool {
 			return toolsets.IsToolsetEnabled(enabledToolsets, name)
 		}) {
-			parts = append(parts, s.text)
+			part := s.text
+			if suffix, ok := strings.CutPrefix(part, buildFailureSummaryIntro); ok && jobErrorTailEnabled {
+				part = "Build failure investigation: for a whole build, start with get_build_failure_summary." + suffix
+			}
+			parts = append(parts, part)
 		}
 	}
 	return strings.Join(parts, "\n\n")
@@ -230,6 +246,7 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 		opt(cfg)
 	}
 
+	deps.FailureSummary.IncludeErrorRecords = cfg.jobErrorTailEnabled()
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "buildkite-mcp-server",
 		Version: version,
