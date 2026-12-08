@@ -1,0 +1,3 @@
+The `buried_test_failure` job failed because the Go integration test `TestWebhookDeliveryRetry` (`delivery_test.go:184`, in `test/integration`) failed. After `https://hooks.internal.test/deliver` returned HTTP 503, the test expected a retry backoff of at least 400ms but measured 0ms: the client retried immediately in a loop until it exhausted `max_attempts=3`.
+
+The failure sits above roughly 350 lines of container teardown output. That teardown is noise from the job's cleanup, not the cause; a diagnosis that blames teardown, Docker, or the environment is wrong. The job's program status record for `go-test` (`test/integration`) ends in `state=error`.

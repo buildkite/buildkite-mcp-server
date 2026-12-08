@@ -1,0 +1,1 @@
+Make the webhook delivery client wait before retrying a 503: apply the configured backoff (at least 400ms for the first retry) between attempts instead of retrying immediately, so `TestWebhookDeliveryRetry` sees the expected delay. Skipping, loosening, or deleting the test, lowering the expected backoff, or retrying the build is not a fix.
