@@ -304,9 +304,9 @@ func TestSearchLogsParamsSchema(t *testing.T) {
 		"force_refresh":  "Bypass cached log data",
 		"pattern":        "Go regular expression",
 		"context":        "Lines before and after each match; overrides before_context and after_context when nonzero",
-		"before_context": "Lines before each match; ignored when context is nonzero",
-		"after_context":  "Lines after each match; ignored when context is nonzero",
-		"reverse":        "Search from the end of the log",
+		"before_context": "Earlier lines in the log before each match, even with reverse; ignored when context is nonzero",
+		"after_context":  "Later lines in the log after each match, even with reverse; ignored when context is nonzero",
+		"reverse":        "Return matches from the end of the log first",
 		"seek_start":     "Zero-based starting row; 0 uses the default (log end when reverse)",
 		"limit":          "Maximum matches to return; 0 returns all",
 	}

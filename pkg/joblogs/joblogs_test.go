@@ -1,0 +1,218 @@
+package joblogs
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func parseAll(t *testing.T, raw string, maxLineBytes int) []Entry {
+	t.Helper()
+	var entries []Entry
+	for entry, err := range Parse(strings.NewReader(raw), maxLineBytes) {
+		require.NoError(t, err)
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+// openLines writes one entry per line, with row-based timestamps, and opens the result.
+func openLines(t *testing.T, lines []string) *Reader {
+	t.Helper()
+	var raw strings.Builder
+	for i, line := range lines {
+		fmt.Fprintf(&raw, "\x1b_bk;t=%d\a%s\n", 1000+i, line)
+	}
+	var buf bytes.Buffer
+	_, err := Write(&buf, Parse(strings.NewReader(raw.String()), DefaultMaxLineBytes), nil)
+	require.NoError(t, err)
+	r, err := Open(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	return r
+}
+
+type found struct {
+	Row           int64
+	Before, After []int64
+}
+
+func search(t *testing.T, r *Reader, opts SearchOptions) []found {
+	t.Helper()
+	rows := func(entries []Entry) []int64 {
+		var out []int64
+		for _, e := range entries {
+			out = append(out, e.Row)
+		}
+		return out
+	}
+	var out []found
+	for m, err := range r.Search(t.Context(), opts) {
+		require.NoError(t, err)
+		out = append(out, found{m.Match.Row, rows(m.BeforeContext), rows(m.AfterContext)})
+	}
+	return out
+}
+
+func TestParse(t *testing.T) {
+	raw := "\x1b_bk;t=1700000000123\a\x1b[31mERROR\x1b[0m: boom  \r\n" +
+		"no timestamp\n" +
+		"\x1b_bk;t=17\aprogress 1\x1b_bk;t=18\aprogress 2\n" +
+		"\x1b_bk;t=bad\atext\n" +
+		"last line without newline"
+
+	require.Equal(t, []Entry{
+		{Row: 0, Timestamp: 1700000000123, Content: "ERROR: boom"},
+		{Row: 1, Content: "no timestamp"},
+		{Row: 2, Timestamp: 17, Content: "progress 1"},
+		{Row: 3, Content: "text"},
+		{Row: 4, Content: "last line without newline"},
+	}, parseAll(t, raw, DefaultMaxLineBytes))
+}
+
+func TestParseTruncatesLongLines(t *testing.T) {
+	entries := parseAll(t, strings.Repeat("a", 100)+"\n"+strings.Repeat("b", 40)+"\r\nnext\n", 40)
+	require.Equal(t, strings.Repeat("a", 25)+"... [truncated]", entries[0].Content)
+	require.Equal(t, strings.Repeat("b", 40), entries[1].Content, "a line of exactly the limit is kept")
+	require.Equal(t, "next", entries[2].Content)
+}
+
+func TestWriteAndReadAcrossRowGroups(t *testing.T) {
+	lines := make([]string, rowGroupRows*2+5)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %d", i)
+	}
+	r := openLines(t, lines)
+	require.Equal(t, int64(len(lines)), r.RowCount())
+
+	var got []Entry
+	for entry, err := range r.Read(t.Context(), rowGroupRows-2) {
+		require.NoError(t, err)
+		got = append(got, entry)
+		if len(got) == 4 {
+			break
+		}
+	}
+	require.Equal(t, []Entry{
+		{Row: rowGroupRows - 2, Timestamp: 1000 + rowGroupRows - 2, Content: fmt.Sprintf("line %d", rowGroupRows-2)},
+		{Row: rowGroupRows - 1, Timestamp: 1000 + rowGroupRows - 1, Content: fmt.Sprintf("line %d", rowGroupRows-1)},
+		{Row: rowGroupRows, Timestamp: 1000 + rowGroupRows, Content: fmt.Sprintf("line %d", rowGroupRows)},
+		{Row: rowGroupRows + 1, Timestamp: 1000 + rowGroupRows + 1, Content: fmt.Sprintf("line %d", rowGroupRows+1)},
+	}, got)
+
+	for range r.Read(t.Context(), r.RowCount()) {
+		t.Fatal("reading from the end yields nothing")
+	}
+}
+
+func TestOpenRejectsOtherVersions(t *testing.T) {
+	var buf bytes.Buffer
+	_, err := Write(&buf, Parse(strings.NewReader("x\n"), DefaultMaxLineBytes), map[string]string{VersionKey: "0"})
+	require.NoError(t, err)
+	// The caller's value is appended after Write's, and FindValue returns the first.
+	_, err = Open(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+
+	_, err = Open(bytes.NewReader([]byte("not parquet")), 11)
+	require.Error(t, err)
+}
+
+func TestEmptyLog(t *testing.T) {
+	r := openLines(t, nil)
+	require.Equal(t, int64(0), r.RowCount())
+	require.Empty(t, search(t, r, SearchOptions{Pattern: ""}))
+	require.Empty(t, search(t, r, SearchOptions{Pattern: "", Reverse: true}))
+}
+
+func TestSearchKeepsMatchesInsideContext(t *testing.T) {
+	r := openLines(t, []string{"line 0", "fail A", "fail B", "line 3", "line 4", "line 5"})
+	require.Equal(t, []found{
+		{Row: 1, Before: []int64{0}, After: []int64{2, 3}},
+		{Row: 2, Before: []int64{0, 1}, After: []int64{3, 4}},
+	}, search(t, r, SearchOptions{Pattern: "fail", BeforeContext: 2, AfterContext: 2}))
+}
+
+func TestSearchMatchesTextWithoutANSI(t *testing.T) {
+	r := openLines(t, []string{"\x1b[90m# BUILDKITE_STACK_NAME added\x1b[0m", "plain"})
+	require.Equal(t, []found{{Row: 0}}, search(t, r, SearchOptions{Pattern: "^# BUILDKITE_STACK_NAME added$"}))
+}
+
+func TestReverseSearchKeepsContextInFileOrder(t *testing.T) {
+	r := openLines(t, []string{"a", "~~~ one", "b", "c", "~~~ two", "d", "e"})
+	require.Equal(t, []found{
+		{Row: 4, Before: []int64{2, 3}, After: []int64{5}},
+		{Row: 1, Before: []int64{0}, After: []int64{2}},
+	}, search(t, r, SearchOptions{Pattern: "^~~~ ", Reverse: true, BeforeContext: 2, AfterContext: 1}))
+
+	require.Equal(t, []found{{Row: 1}}, search(t, r, SearchOptions{Pattern: "^~~~ ", Reverse: true, SeekStart: 3}))
+	require.Equal(t, []found{{Row: 4}}, search(t, r, SearchOptions{Pattern: "^~~~ ", SeekStart: 2}))
+}
+
+func TestSearchAcrossRowGroups(t *testing.T) {
+	lines := make([]string, rowGroupRows+10)
+	for i := range lines {
+		lines[i] = "filler"
+	}
+	lines[rowGroupRows-1] = "ERROR at end of group"
+	lines[rowGroupRows+9] = "error at end of log"
+	r := openLines(t, lines)
+
+	require.Equal(t, []found{
+		{Row: rowGroupRows - 1, Before: []int64{rowGroupRows - 2}, After: []int64{rowGroupRows}},
+		{Row: rowGroupRows + 9, Before: []int64{rowGroupRows + 8}},
+	}, search(t, r, SearchOptions{Pattern: "error|failed", BeforeContext: 1, AfterContext: 1}))
+
+	reverse := search(t, r, SearchOptions{Pattern: "error|failed", Reverse: true})
+	require.Equal(t, []int64{rowGroupRows + 9, rowGroupRows - 1}, []int64{reverse[0].Row, reverse[1].Row})
+}
+
+func TestSearchCaseFolding(t *testing.T) {
+	// The Kelvin sign (U+212A) and long s (U+017F) fold to k and s in Go's
+	// (?i), but not when bytes are lower-cased.
+	r := openLines(t, []string{"Killed", "\u212aILLED", "Pa\u017f\u017fed", "nothing"})
+	got := func(opts SearchOptions) []int64 {
+		var rows []int64
+		for _, f := range search(t, r, opts) {
+			rows = append(rows, f.Row)
+		}
+		return rows
+	}
+	require.Equal(t, []int64{0, 1}, got(SearchOptions{Pattern: "killed"}))
+	require.Equal(t, []int64{2}, got(SearchOptions{Pattern: "PASSED"}))
+	require.Equal(t, []int64{0}, got(SearchOptions{Pattern: "Killed", CaseSensitive: true}))
+	require.Empty(t, got(SearchOptions{Pattern: "killed", CaseSensitive: true}))
+	require.Equal(t, []int64{2, 3}, got(SearchOptions{Pattern: "kill", InvertMatch: true}))
+}
+
+func TestRequiredLiterals(t *testing.T) {
+	tests := []struct {
+		pattern string
+		want    []string
+	}{
+		{"(?i)error|failed", []string{"error", "failed"}},
+		{`\bpanic: .*`, []string{"panic: "}},
+		{"(timeout|deadline) exceeded", []string{" exceeded"}},
+		{"fail(ed|ure)?", []string{"fail"}},
+		{"(?i)k", []string{"k"}},
+		{".*", nil},
+		{"a|.*", nil},
+		{"(?i)ошибка", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.pattern, func(t *testing.T) {
+			p := newPrefilter(tt.pattern)
+			if tt.want == nil {
+				require.Nil(t, p)
+				return
+			}
+			require.NotNil(t, p)
+			var got []string
+			for _, lit := range p.literals {
+				got = append(got, string(lit))
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}

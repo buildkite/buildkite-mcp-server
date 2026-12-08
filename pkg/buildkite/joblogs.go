@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/buildkite/buildkite-mcp-server/pkg/joblogs"
 	"github.com/buildkite/buildkite-mcp-server/pkg/sanitize"
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	"github.com/buildkite/buildkite-mcp-server/pkg/utils"
@@ -33,18 +34,10 @@ type JobLog interface {
 }
 
 // LogEntry is one log line with ANSI codes and surrounding whitespace removed.
-type LogEntry struct {
-	Row       int64
-	Timestamp int64 // Unix milliseconds; 0 when the line has no timestamp
-	Content   string
-}
+type LogEntry = joblogs.Entry
 
-// LogMatch is a search match with its context lines.
-type LogMatch struct {
-	Match         LogEntry
-	BeforeContext []LogEntry
-	AfterContext  []LogEntry
-}
+// LogMatch is a search match with its context lines, in file order.
+type LogMatch = joblogs.Match
 
 // LogSearchOptions configures a regex search over a job log.
 type LogSearchOptions struct {
@@ -73,11 +66,11 @@ type SearchLogsParams struct {
 	JobLogsBaseParams
 	Pattern       string `json:"pattern" jsonschema:"Go regular expression"`
 	Context       int    `json:"context,omitempty" jsonschema:"Lines before and after each match; overrides before_context and after_context when nonzero"`
-	BeforeContext int    `json:"before_context,omitempty" jsonschema:"Lines before each match; ignored when context is nonzero"`
-	AfterContext  int    `json:"after_context,omitempty" jsonschema:"Lines after each match; ignored when context is nonzero"`
+	BeforeContext int    `json:"before_context,omitempty" jsonschema:"Earlier lines in the log before each match, even with reverse; ignored when context is nonzero"`
+	AfterContext  int    `json:"after_context,omitempty" jsonschema:"Later lines in the log after each match, even with reverse; ignored when context is nonzero"`
 	CaseSensitive bool   `json:"case_sensitive,omitempty"`
 	InvertMatch   bool   `json:"invert_match,omitempty"`
-	Reverse       bool   `json:"reverse,omitempty" jsonschema:"Search from the end of the log"`
+	Reverse       bool   `json:"reverse,omitempty" jsonschema:"Return matches from the end of the log first"`
 	SeekStart     int    `json:"seek_start,omitempty" jsonschema:"Zero-based starting row; 0 uses the default (log end when reverse)"`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Maximum matches to return; 0 returns all"`
 }
@@ -181,6 +174,36 @@ func mcpLogResult[T any](span oteltrace.Span, response *LogResponse, items []T, 
 
 	return mcpSanitizedTextResult(span, text.String())
 }
+
+// jobLogFile serves a JobLog from a file written by joblogs.Write.
+type jobLogFile struct {
+	reader *joblogs.Reader
+	close  func() error
+}
+
+func (f jobLogFile) RowCount() (int64, error) { return f.reader.RowCount(), nil }
+
+func (f jobLogFile) Read(ctx context.Context, startRow int64) iter.Seq2[LogEntry, error] {
+	return f.reader.Read(ctx, startRow)
+}
+
+func (f jobLogFile) Search(ctx context.Context, opts LogSearchOptions) iter.Seq2[LogMatch, error] {
+	before, after := opts.BeforeContext, opts.AfterContext
+	if opts.Context > 0 {
+		before, after = opts.Context, opts.Context
+	}
+	return f.reader.Search(ctx, joblogs.SearchOptions{
+		Pattern:       opts.Pattern,
+		CaseSensitive: opts.CaseSensitive,
+		InvertMatch:   opts.InvertMatch,
+		Reverse:       opts.Reverse,
+		BeforeContext: before,
+		AfterContext:  after,
+		SeekStart:     opts.SeekStart,
+	})
+}
+
+func (f jobLogFile) Close() error { return f.close() }
 
 func openJobLog(ctx context.Context, client BuildkiteLogsClient, params JobLogsBaseParams) (JobLog, error) {
 	ttl := parseCacheTTL(params.CacheTTL)
