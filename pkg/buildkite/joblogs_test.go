@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"iter"
 	"reflect"
 	"testing"
 	"time"
 
-	buildkitelogs "github.com/buildkite/buildkite-logs"
-	"github.com/buildkite/buildkite-logs/logparser"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -18,14 +16,14 @@ import (
 
 // MockBuildkiteLogsClient for testing
 type MockBuildkiteLogsClient struct {
-	NewReaderFunc func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error)
+	OpenJobLogFunc func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error)
 }
 
-func (m *MockBuildkiteLogsClient) NewReader(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
-	if m.NewReaderFunc != nil {
-		return m.NewReaderFunc(ctx, org, pipeline, build, job, ttl, forceRefresh)
+func (m *MockBuildkiteLogsClient) OpenJobLog(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
+	if m.OpenJobLogFunc != nil {
+		return m.OpenJobLogFunc(ctx, org, pipeline, build, job, ttl, forceRefresh)
 	}
-	return buildkitelogs.NewParquetReader("/tmp/test.parquet"), nil
+	return failingJobLog{}, nil
 }
 
 var _ BuildkiteLogsClient = (*MockBuildkiteLogsClient)(nil)
@@ -110,12 +108,12 @@ func TestSearchLogsHandler(t *testing.T) {
 	assert := require.New(t)
 
 	mockClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
 			assert.Equal("test-org", org)
 			assert.Equal("test-pipeline", pipeline)
 			assert.Equal("123", build)
 			assert.Equal("job-456", job)
-			return buildkitelogs.NewParquetReader("/tmp/test.parquet"), nil
+			return failingJobLog{}, nil
 		},
 	}
 
@@ -142,7 +140,7 @@ func TestSearchLogsHandler(t *testing.T) {
 
 	t.Run("client error", func(t *testing.T) {
 		errorClient := &MockBuildkiteLogsClient{
-			NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
+			OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
 				return nil, errors.New("download failed")
 			},
 		}
@@ -167,41 +165,30 @@ func TestSearchLogsHandler(t *testing.T) {
 	})
 }
 
-// writeTestParquetFile creates a parquet log file with the given entries, in
-// row order, for use in tests that exercise real search/read behavior.
-func writeTestParquetFile(t *testing.T, filename string, contents []string) {
-	t.Helper()
+// failingJobLog is a JobLog whose reads all fail, like a missing log file.
+type failingJobLog struct{}
 
-	f, err := os.Create(filename)
-	require.NoError(t, err)
-	defer f.Close()
+var errFailingJobLog = errors.New("log file unavailable")
 
-	writer, err := buildkitelogs.NewParquetWriter(f)
-	require.NoError(t, err)
-	defer writer.Close()
+func (failingJobLog) RowCount() (int64, error) { return 0, errFailingJobLog }
 
-	baseTime := time.Date(2025, 4, 22, 21, 43, 29, 0, time.UTC)
-	entries := make([]*logparser.Entry, len(contents))
-	for i, content := range contents {
-		entries[i] = &logparser.Entry{
-			Timestamp: baseTime.Add(time.Duration(i) * 100 * time.Millisecond),
-			Content:   content,
-			RawLine:   []byte(content),
-		}
-	}
-
-	require.NoError(t, writer.WriteBatch(entries))
+func (failingJobLog) Read(context.Context, int64) iter.Seq2[LogEntry, error] {
+	return func(yield func(LogEntry, error) bool) { yield(LogEntry{}, errFailingJobLog) }
 }
+
+func (failingJobLog) Search(context.Context, LogSearchOptions) iter.Seq2[LogMatch, error] {
+	return func(yield func(LogMatch, error) bool) { yield(LogMatch{}, errFailingJobLog) }
+}
+
+func (failingJobLog) Close() error { return nil }
 
 // TestSearchLogsHandler_SeekStart is a regression test for the seek_start
 // parameter being silently dropped: SearchLogsParams.SeekStart was accepted
-// by the tool schema but never copied into buildkitelogs.SearchOptions, so
+// by the tool schema but never copied into the library's search options, so
 // every search behaved as if seek_start had been omitted.
 func TestSearchLogsHandler_SeekStart(t *testing.T) {
 	assert := require.New(t)
-
-	testFile := t.TempDir() + "/seek_start.parquet"
-	writeTestParquetFile(t, testFile, []string{
+	testFile := newTestJobLog(t, []string{
 		"setup phase started",          // row 0
 		"installing dependencies",      // row 1
 		"test phase started",           // row 2
@@ -211,8 +198,8 @@ func TestSearchLogsHandler_SeekStart(t *testing.T) {
 	})
 
 	mockClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
-			return buildkitelogs.NewParquetReader(testFile), nil
+		OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
+			return testFile, nil
 		},
 	}
 
@@ -264,16 +251,14 @@ func TestSearchLogsHandler_SeekStart(t *testing.T) {
 // documented in debug-logs-guide.md and in the tool's own description.
 func TestSearchLogsHandler_TerseFormat(t *testing.T) {
 	assert := require.New(t)
-
-	testFile := t.TempDir() + "/terse_format.parquet"
-	writeTestParquetFile(t, testFile, []string{
+	testFile := newTestJobLog(t, []string{
 		"setup phase started",          // row 0
 		"test failed: assertion error", // row 1
 	})
 
 	mockClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
-			return buildkitelogs.NewParquetReader(testFile), nil
+		OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
+			return testFile, nil
 		},
 	}
 
@@ -311,11 +296,10 @@ func TestSearchLogsHandler_TerseFormat(t *testing.T) {
 // the documented {ts,c,rn} contract for exactly the entries most likely to
 // matter (e.g. tail_logs/read_logs starting from the top of a short log).
 func TestToTerseEntry_RowZero(t *testing.T) {
-	entry := buildkitelogs.ParquetLogEntry{
-		RowNumber: 0,
+	entry := LogEntry{
+		Row:       0,
 		Timestamp: 1700000000000,
 		Content:   "first line",
-		Flags:     1, // HasTimestamp
 	}
 
 	b, err := json.Marshal(toTerseEntry(entry))
@@ -440,8 +424,8 @@ func TestTailLogsHandler(t *testing.T) {
 	assert := require.New(t)
 
 	mockClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
-			return buildkitelogs.NewParquetReader("/tmp/test.parquet"), nil
+		OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
+			return failingJobLog{}, nil
 		},
 	}
 
@@ -466,14 +450,31 @@ func TestTailLogsHandler(t *testing.T) {
 		textContent := result.Content[0].(*mcp.TextContent)
 		assert.Contains(textContent.Text, "Failed to get file info")
 	})
+
+	t.Run("empty log", func(t *testing.T) {
+		emptyLog := newTestJobLog(t, nil)
+		emptyCtx := ContextWithDeps(context.Background(), ToolDependencies{BuildkiteLogsClient: &MockBuildkiteLogsClient{
+			OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
+				return emptyLog, nil
+			},
+		}})
+
+		result, _, err := handler(emptyCtx, createMCPRequest(t, map[string]any{}), TailLogsParams{
+			JobLogsBaseParams: JobLogsBaseParams{OrgSlug: "test-org", PipelineSlug: "test-pipeline", BuildNumber: "123", JobID: "job-456"},
+		})
+		require.NoError(t, err)
+		text := result.Content[0].(*mcp.TextContent).Text
+		require.False(t, result.IsError, text)
+		require.Contains(t, text, `"entries": []`)
+	})
 }
 
 func TestReadLogsHandler(t *testing.T) {
 	assert := require.New(t)
 
 	mockClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
-			return buildkitelogs.NewParquetReader("/tmp/test.parquet"), nil
+		OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
+			return failingJobLog{}, nil
 		},
 	}
 
@@ -499,20 +500,20 @@ func TestReadLogsHandler(t *testing.T) {
 	assert.Contains(textContent.Text, "Failed to read entries")
 }
 
-func TestNewParquetReader(t *testing.T) {
+func TestOpenJobLog(t *testing.T) {
 	assert := require.New(t)
 	ctx := context.Background()
 
 	t.Run("successful creation", func(t *testing.T) {
 		mockClient := &MockBuildkiteLogsClient{
-			NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
+			OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
 				assert.Equal("test-org", org)
 				assert.Equal("test-pipeline", pipeline)
 				assert.Equal("123", build)
 				assert.Equal("job-456", job)
 				assert.Equal(5*time.Minute, ttl)
 				assert.True(forceRefresh)
-				return buildkitelogs.NewParquetReader("/tmp/test.parquet"), nil
+				return failingJobLog{}, nil
 			},
 		}
 
@@ -527,14 +528,14 @@ func TestNewParquetReader(t *testing.T) {
 
 		// This will succeed in creating the reader but fail later when trying to read
 		// the non-existent parquet file, but we can verify the client was called correctly
-		reader, err := newParquetReader(ctx, mockClient, params)
+		reader, err := openJobLog(ctx, mockClient, params)
 		assert.NoError(err)   // Creation succeeds
 		assert.NotNil(reader) // Reader is created
 	})
 
 	t.Run("client error", func(t *testing.T) {
 		mockClient := &MockBuildkiteLogsClient{
-			NewReaderFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
+			OpenJobLogFunc: func(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
 				return nil, errors.New("download failed")
 			},
 		}
@@ -546,7 +547,7 @@ func TestNewParquetReader(t *testing.T) {
 			JobID:        "job-456",
 		}
 
-		reader, err := newParquetReader(ctx, mockClient, params)
+		reader, err := openJobLog(ctx, mockClient, params)
 		assert.Error(err)
 		assert.Nil(reader)
 		assert.Contains(err.Error(), "failed to create log reader")

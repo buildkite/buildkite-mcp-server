@@ -158,7 +158,7 @@ func run(ctx context.Context, cmd *kong.Context) error {
 		Version:             version,
 		Client:              client,
 		HTTPClient:          httpClient,
-		BuildkiteLogsClient: buildkiteLogsClient,
+		BuildkiteLogsClient: &mcpbuildkite.BuildkiteLogsAdapter{Client: buildkiteLogsClient},
 		FailureSummary: mcpbuildkite.FailureSummaryConfig{
 			MaxJobs: cli.FailureSummaryMaxJobs,
 		},

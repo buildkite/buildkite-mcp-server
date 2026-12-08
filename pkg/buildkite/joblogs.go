@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	buildkitelogs "github.com/buildkite/buildkite-logs"
 	"github.com/buildkite/buildkite-mcp-server/pkg/sanitize"
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	"github.com/buildkite/buildkite-mcp-server/pkg/utils"
@@ -19,13 +18,45 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
-// BuildkiteLogsClient interface for dependency injection (matches upstream library interface)
+// BuildkiteLogsClient opens a job's log, downloading and caching it when needed.
 type BuildkiteLogsClient interface {
-	NewReader(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error)
+	OpenJobLog(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error)
 }
 
-// Verify that upstream BuildkiteLogsClient implements our interface
-var _ BuildkiteLogsClient = (*buildkitelogs.Client)(nil)
+// JobLog reads one job's log. Callers must Close it.
+type JobLog interface {
+	RowCount() (int64, error)
+	// Read yields entries in file order, starting at the zero-based startRow.
+	Read(ctx context.Context, startRow int64) iter.Seq2[LogEntry, error]
+	Search(ctx context.Context, opts LogSearchOptions) iter.Seq2[LogMatch, error]
+	Close() error
+}
+
+// LogEntry is one log line with ANSI codes and surrounding whitespace removed.
+type LogEntry struct {
+	Row       int64
+	Timestamp int64 // Unix milliseconds; 0 when the line has no timestamp
+	Content   string
+}
+
+// LogMatch is a search match with its context lines.
+type LogMatch struct {
+	Match         LogEntry
+	BeforeContext []LogEntry
+	AfterContext  []LogEntry
+}
+
+// LogSearchOptions configures a regex search over a job log.
+type LogSearchOptions struct {
+	Pattern       string
+	CaseSensitive bool
+	InvertMatch   bool
+	Reverse       bool
+	Context       int // overrides BeforeContext and AfterContext when nonzero
+	BeforeContext int
+	AfterContext  int
+	SeekStart     int64
+}
 
 // Common parameter structures for log tools
 type JobLogsBaseParams struct {
@@ -75,9 +106,8 @@ func (e *TerseLogEntry) sanitize() {
 	e.C = sanitize.SanitizeJSONString(e.C)
 }
 
-// TerseSearchResult mirrors buildkitelogs.SearchResult but with entries
-// reduced to TerseLogEntry, so search_logs matches the {ts,c,rn} format
-// documented for tail_logs and read_logs.
+// TerseSearchResult is a LogMatch in the {ts,c,rn} format documented for
+// tail_logs and read_logs.
 type TerseSearchResult struct {
 	AfterContext  []TerseLogEntry `json:"after_context,omitempty"`
 	BeforeContext []TerseLogEntry `json:"before_context,omitempty"`
@@ -93,9 +123,6 @@ func (r *TerseSearchResult) sanitize() {
 	}
 	r.Match.sanitize()
 }
-
-// Use the library's types
-type SearchResult = buildkitelogs.SearchResult
 
 type LogResponse struct {
 	Entries     any   `json:"entries,omitempty"`
@@ -155,14 +182,10 @@ func mcpLogResult[T any](span oteltrace.Span, response *LogResponse, items []T, 
 	return mcpSanitizedTextResult(span, text.String())
 }
 
-// Use the library's SearchOptions
-type SearchOptions = buildkitelogs.SearchOptions
-
-// Real implementation using buildkite-logs library with injected client
-func newParquetReader(ctx context.Context, client BuildkiteLogsClient, params JobLogsBaseParams) (*buildkitelogs.ParquetReader, error) {
+func openJobLog(ctx context.Context, client BuildkiteLogsClient, params JobLogsBaseParams) (JobLog, error) {
 	ttl := parseCacheTTL(params.CacheTTL)
 
-	reader, err := client.NewReader(ctx, params.OrgSlug, params.PipelineSlug, params.BuildNumber, params.JobID, ttl, params.ForceRefresh)
+	reader, err := client.OpenJobLog(ctx, params.OrgSlug, params.PipelineSlug, params.BuildNumber, params.JobID, ttl, params.ForceRefresh)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create log reader: %w", err)
 	}
@@ -191,15 +214,11 @@ func validateSearchPattern(pattern string) error {
 
 // toTerseEntry copies the content so a retained entry does not keep the
 // reader's Arrow record batch alive.
-func toTerseEntry(entry buildkitelogs.ParquetLogEntry) TerseLogEntry {
-	terse := TerseLogEntry{C: strings.Clone(entry.CleanContent(true)), RN: entry.RowNumber}
-	if entry.HasTime() {
-		terse.TS = entry.Timestamp
-	}
-	return terse
+func toTerseEntry(entry LogEntry) TerseLogEntry {
+	return TerseLogEntry{C: strings.Clone(entry.Content), RN: entry.Row, TS: entry.Timestamp}
 }
 
-func toTerseEntries(entries []buildkitelogs.ParquetLogEntry) []TerseLogEntry {
+func toTerseEntries(entries []LogEntry) []TerseLogEntry {
 	result := make([]TerseLogEntry, len(entries))
 	for i, entry := range entries {
 		result[i] = toTerseEntry(entry)
@@ -207,7 +226,7 @@ func toTerseEntries(entries []buildkitelogs.ParquetLogEntry) []TerseLogEntry {
 	return result
 }
 
-func toTerseSearchResult(result SearchResult) TerseSearchResult {
+func toTerseSearchResult(result LogMatch) TerseSearchResult {
 	return TerseSearchResult{
 		AfterContext:  toTerseEntries(result.AfterContext),
 		BeforeContext: toTerseEntries(result.BeforeContext),
@@ -249,13 +268,13 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 			}
 
 			deps := DepsFromContext(ctx)
-			reader, err := newParquetReader(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
+			reader, err := openJobLog(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
 			if err != nil {
 				return handleBuildkiteError(err)
 			}
 			defer reader.Close()
 
-			opts := SearchOptions{
+			opts := LogSearchOptions{
 				Pattern:       params.Pattern,
 				CaseSensitive: params.CaseSensitive,
 				InvertMatch:   params.InvertMatch,
@@ -267,7 +286,7 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 			}
 
 			var results []TerseSearchResult
-			for result, err := range reader.SearchEntriesIter(ctx, opts) {
+			for result, err := range reader.Search(ctx, opts) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Search error: %v", err)), nil, nil
 				}
@@ -326,21 +345,21 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 			)
 
 			deps := DepsFromContext(ctx)
-			reader, err := newParquetReader(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
+			reader, err := openJobLog(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
 			if err != nil {
 				return handleBuildkiteError(err)
 			}
 			defer reader.Close()
 
-			fileInfo, err := reader.GetFileInfo()
+			rowCount, err := reader.RowCount()
 			if err != nil {
 				return utils.NewToolResultError(fmt.Sprintf("Failed to get file info: %v", err)), nil, nil
 			}
 
-			startRow := max(fileInfo.RowCount-int64(params.Tail), 0)
+			startRow := max(rowCount-int64(params.Tail), 0)
 
 			var entries []TerseLogEntry
-			for entry, err := range reader.SeekToRow(ctx, startRow) {
+			for entry, err := range reader.Read(ctx, startRow) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Failed to read tail entries: %v", err)), nil, nil
 				}
@@ -351,7 +370,7 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 
 			response := LogResponse{
 				Entries:     logItemsPlaceholder,
-				TotalRows:   fileInfo.RowCount,
+				TotalRows:   rowCount,
 				QueryTimeMS: queryTime.Milliseconds(),
 			}
 
@@ -390,7 +409,7 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 			)
 
 			deps := DepsFromContext(ctx)
-			reader, err := newParquetReader(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
+			reader, err := openJobLog(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
 			if err != nil {
 				return handleBuildkiteError(err)
 			}
@@ -398,14 +417,7 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 
 			var entries []TerseLogEntry
 
-			var entryIter iter.Seq2[buildkitelogs.ParquetLogEntry, error]
-			if params.Seek > 0 {
-				entryIter = reader.SeekToRow(ctx, int64(params.Seek))
-			} else {
-				entryIter = reader.ReadEntriesIter(ctx)
-			}
-
-			for entry, err := range entryIter {
+			for entry, err := range reader.Read(ctx, int64(params.Seek)) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Failed to read entries: %v", err)), nil, nil
 				}
