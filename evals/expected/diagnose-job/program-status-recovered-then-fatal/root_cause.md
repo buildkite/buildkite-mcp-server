@@ -1,0 +1,3 @@
+The `recovered_then_fatal` job failed because the `goose` database migration `015_add_audit_actor_index.sql` (`db/migrate`) failed: `pq: could not create unique index "idx_audit_events_org_actor_seq": Key (organization_id, actor_id, seq)=(org_781, usr_204, 42) is duplicated`. Existing audit event rows violate the new unique index.
+
+An earlier `cache/restore` HTTP 404 error is a red herring: it was transient and cleared (its program status went `state=error`, then `state=done`, then `state=clear`), and it did not cause the failure. The roughly 250 lines of database cleanup after the migration error are also noise. The `goose` program status record (`db/migrate`) ends in `state=error`.

@@ -48,8 +48,11 @@
 #                 of the EVAL repo (EVAL_REPO_SLUG), under `set -euo pipefail`
 #                 (any failing command fails the setup — and the entry), with
 #                 ENTRY_ID, DATETIME, ORG_SLUG, PIPELINE_SLUG exported into its
-#                 environment. To pass values on to the prompt, append KEY=VALUE
-#                 lines to the file at $SCENARIO_VARS_FILE.
+#                 environment, plus EVAL_SCRIPTS_DIR: the harness's scripts/
+#                 directory, for helpers such as resolve-fixture-job.sh (the
+#                 clone's own evals/scripts may be a different version). To
+#                 pass values on to the prompt, append KEY=VALUE lines to the
+#                 file at $SCENARIO_VARS_FILE.
 #     vars        Static KEY=VALUE map substituted into the prompt template.
 #   evaluator     Optional. How the agent's run is judged afterwards:
 #                 'yilong' — scripts/yilong.sh, in its own pipeline
@@ -266,30 +269,58 @@ matrix:
   # Single-job diagnosis pair: the same failed job diagnosed with the default
   # toolsets (all) and with the opt-in program_status toolset added, to measure
   # whether enabling it (its tool plus its server instructions) helps. The
-  # prompt names no tool. Diagnosis-only (no setup, no push); JOB_URL is the
-  # only parameter, so the pair is compared via its runs/ bundles.
-  # UNCOMMENT: needs a failed job whose build emits program status. Set JOB_URL
-  #            to that job's browser URL (build URL plus #<job-uuid>, or
-  #            .../builds/<n>/jobs/<job-uuid>). Use a job URL, not a step
-  #            (?sid=) URL: a step can have several jobs. Keep JOB_URL identical
-  #            in both entries and replace scenario.id with a stable name for
-  #            that job; both values below are placeholders.
-  #            If the job is outside the default eval org, add token_env naming
-  #            that org's token (MCP_EVAL_FRAMEWORK_<ORG>_ORG_BUILDKITE_API_TOKEN)
-  #            to both entries.
-  # - id: diagnose-job
+  # prompt names no tool. Diagnosis-only (no push); the pair is compared via
+  # its runs/ bundles.
+  # The job comes from the anothertest/program-status-eval-fixtures pipeline
+  # (default eval org, so no token_env), which a weekly schedule rebuilds so a
+  # finished build always sits inside the 30-day program-status retention
+  # window. Each fixture step fails the same way in every build, so a
+  # scenario.id names a fixture step, not a build. The setup resolves JOB_URL
+  # to that step's failed or timed_out job in the latest failed main-branch
+  # build, pinned for the whole run so both entries of a pair (and every
+  # fixture entry in the run) diagnose the same build. See
+  # scripts/resolve-fixture-job.sh.
+  - id: diagnose-job
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params: {}
+    prompt: diagnose-job
+    scenario:
+      id: program-status-buried-test-failure
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" buried_test_failure
+    mcp_version: source
+
+  - id: diagnose-job-program-status
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      toolsets: all,program_status
+    prompt: diagnose-job
+    scenario:
+      id: program-status-buried-test-failure
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" buried_test_failure
+    mcp_version: source
+
+  # More pairs on the same fixture build, one per fixture step. Uncomment a
+  # pair to run it.
+  # Transient cache error that cleared, then a fatal migration failure.
+  # - id: diagnose-job-recovered-then-fatal
   #   agent: claude
   #   model: claude-opus-4-8
   #   mode: mcp
   #   mode_params: {}
   #   prompt: diagnose-job
   #   scenario:
-  #     id: anothertest-<build>-<job>
-  #     vars:
-  #       JOB_URL: https://buildkite.com/anothertest/<pipeline>/builds/<build>#<job-uuid>
+  #     id: program-status-recovered-then-fatal
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" recovered_then_fatal
   #   mcp_version: source
   #
-  # - id: diagnose-job-program-status
+  # - id: diagnose-job-recovered-then-fatal-program-status
   #   agent: claude
   #   model: claude-opus-4-8
   #   mode: mcp
@@ -297,9 +328,87 @@ matrix:
   #     toolsets: all,program_status
   #   prompt: diagnose-job
   #   scenario:
-  #     id: anothertest-<build>-<job>
-  #     vars:
-  #       JOB_URL: https://buildkite.com/anothertest/<pipeline>/builds/<build>#<job-uuid>
+  #     id: program-status-recovered-then-fatal
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" recovered_then_fatal
+  #   mcp_version: source
+
+  # A job that timed out at an interactive approval prompt.
+  # - id: diagnose-job-timed-out-blocked
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params: {}
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: program-status-timed-out-blocked
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" timed_out_blocked
+  #   mcp_version: source
+  #
+  # - id: diagnose-job-timed-out-blocked-program-status
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params:
+  #     toolsets: all,program_status
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: program-status-timed-out-blocked
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" timed_out_blocked
+  #   mcp_version: source
+
+  # Two tools (lint and typecheck) failing in one job.
+  # - id: diagnose-job-multi-error
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params: {}
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: program-status-multi-error-lint-and-typecheck
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" multi_error_lint_and_typecheck
+  #   mcp_version: source
+  #
+  # - id: diagnose-job-multi-error-program-status
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params:
+  #     toolsets: all,program_status
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: program-status-multi-error-lint-and-typecheck
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" multi_error_lint_and_typecheck
+  #   mcp_version: source
+
+  # Control: a failed job that emits no program status at all.
+  # - id: diagnose-job-no-markers
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params: {}
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: program-status-no-markers-control
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" no_markers_control
+  #   mcp_version: source
+  #
+  # - id: diagnose-job-no-markers-program-status
+  #   agent: claude
+  #   model: claude-opus-4-8
+  #   mode: mcp
+  #   mode_params:
+  #     toolsets: all,program_status
+  #   prompt: diagnose-job
+  #   scenario:
+  #     id: program-status-no-markers-control
+  #     setup: |
+  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" no_markers_control
   #   mcp_version: source
 
   # A no-build scenario: analyze an existing build and propose speedups. Produces

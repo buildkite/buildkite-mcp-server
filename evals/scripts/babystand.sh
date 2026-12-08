@@ -772,7 +772,8 @@ run_entry() {
     # --- Scenario setup -----------------------------------------------------
     # setup bash runs in the eval-repo clone (cwd); it may push branches, etc.
     # It exposes values to the prompt by appending KEY=VALUE lines to
-    # $SCENARIO_VARS_FILE.
+    # $SCENARIO_VARS_FILE. EVAL_SCRIPTS_DIR points at this harness's scripts,
+    # since the clone's own evals/scripts may be a different version.
     local SCENARIO_VARS_FILE; SCENARIO_VARS_FILE="$(mktemp)"
     if [[ -n "$SETUP" ]]; then
         echo "--- :gear: [$ENTRY_ID] scenario setup"
@@ -782,6 +783,7 @@ run_entry() {
         # failed fetch/checkout/push and exit 0.
         if ! env ENTRY_ID="$ENTRY_ID" DATETIME="$DATETIME" ORG_SLUG="$ORG_SLUG" \
                  PIPELINE_SLUG="$PIPELINE_SLUG" SCENARIO_VARS_FILE="$SCENARIO_VARS_FILE" \
+                 EVAL_SCRIPTS_DIR="$SCRIPT_DIR" \
                  bash -euo pipefail -c "$SETUP"; then
             # A failure, not a skip: setup does real work (fetch/checkout/push),
             # so a transient or auth failure must fail the entry, not green it.
