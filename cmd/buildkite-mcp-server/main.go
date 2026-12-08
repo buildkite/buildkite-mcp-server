@@ -10,11 +10,10 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
-	buildkitelogs "github.com/buildkite/buildkite-logs"
-	"github.com/buildkite/buildkite-logs/logparser"
 	"github.com/buildkite/buildkite-mcp-server/internal/commands"
 	"github.com/buildkite/buildkite-mcp-server/internal/headerpassthrough"
 	mcpbuildkite "github.com/buildkite/buildkite-mcp-server/pkg/buildkite"
+	"github.com/buildkite/buildkite-mcp-server/pkg/joblogs"
 	"github.com/buildkite/buildkite-mcp-server/pkg/recording"
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	gobuildkite "github.com/buildkite/go-buildkite/v5"
@@ -34,7 +33,8 @@ var (
 		APIToken              string            `help:"The Buildkite API token to use." env:"BUILDKITE_API_TOKEN"`
 		APITokenFrom1Password string            `help:"The 1Password item to read the Buildkite API token from. Format: 'op://vault/item/field'" env:"BUILDKITE_API_TOKEN_FROM_1PASSWORD"`
 		BaseURL               string            `help:"The base URL of the Buildkite API to use." env:"BUILDKITE_BASE_URL" default:"https://api.buildkite.com/"`
-		CacheURL              string            `help:"The blob storage URL for job logs cache." env:"BKLOG_CACHE_URL"`
+		CacheURL              string            `help:"Where to cache job logs: a file:// directory or an s3:// bucket URL. Defaults to ~/.bklog, or $TMPDIR/bklog in containers and CI." env:"BKLOG_CACHE_URL"`
+		CacheTenant           string            `help:"Prefix for job log cache keys, so deployments sharing a cache directory or bucket keep separate caches." env:"BKLOG_CACHE_TENANT"`
 		MaxLogBytes           int64             `help:"Maximum log size in bytes. Set to 0 to disable the limit." env:"BKLOG_MAX_LOG_BYTES" default:"104857600"`
 		FailureSummaryMaxJobs int               `help:"Maximum number of problem jobs diagnosed by one failure summary request (default 10, hard max 50; the server may enforce a lower maximum)." name:"failure-summary-max-jobs" env:"BUILDKITE_FAILURE_SUMMARY_MAX_JOBS" default:"10"`
 		MaxLogLineBytes       int               `help:"Maximum log line length in bytes to parse." env:"BKLOG_MAX_LOG_LINE_BYTES" default:"1048576"`
@@ -131,34 +131,26 @@ func run(ctx context.Context, cmd *kong.Context) error {
 		apiURL:    client.BaseURL,
 	}
 
-	// Create ParquetClient with cache URL from flag/env (uses upstream library's high-level client)
-	buildkiteLogsClient, err := buildkitelogs.NewClient(ctx, client, cli.CacheURL, buildkitelogs.WithMaxLogBytes(cli.MaxLogBytes), buildkitelogs.WithParserOptions(logparser.WithMaxLineBytes(cli.MaxLogLineBytes)))
+	logStore, closeLogStore, err := joblogs.OpenStore(ctx, cli.CacheURL)
 	if err != nil {
-		return fmt.Errorf("failed to create buildkite logs client: %w", err)
+		return fmt.Errorf("failed to open job logs cache: %w", err)
 	}
-	defer buildkiteLogsClient.Close()
+	defer closeLogStore.Close()
 
-	buildkiteLogsClient.Hooks().AddAfterCacheCheck(func(ctx context.Context, result *buildkitelogs.CacheCheckResult) {
-		log.Ctx(ctx).Debug().Str("org", result.Org).Str("pipeline", result.Pipeline).Str("build", result.Build).Str("job", result.Job).Dur("time_taken", result.Duration).Msg("Checked job logs cache")
+	logCache, err := joblogs.NewCache(logStore, joblogs.BuildkiteAPI{Jobs: client.Jobs}, joblogs.CacheOptions{
+		Tenant:       cli.CacheTenant,
+		MaxLogBytes:  cli.MaxLogBytes,
+		MaxLineBytes: cli.MaxLogLineBytes,
 	})
-
-	buildkiteLogsClient.Hooks().AddAfterLogDownload(func(ctx context.Context, result *buildkitelogs.LogDownloadResult) {
-		log.Ctx(ctx).Debug().Str("org", result.Org).Str("pipeline", result.Pipeline).Str("build", result.Build).Str("job", result.Job).Dur("time_taken", result.Duration).Msg("Downloaded and cached job logs")
-	})
-
-	buildkiteLogsClient.Hooks().AddAfterLogParsing(func(ctx context.Context, result *buildkitelogs.LogParsingResult) {
-		log.Ctx(ctx).Debug().Str("org", result.Org).Str("pipeline", result.Pipeline).Str("build", result.Build).Str("job", result.Job).Dur("time_taken", result.Duration).Msg("Parsed logs to Parquet")
-	})
-
-	buildkiteLogsClient.Hooks().AddAfterBlobStorage(func(ctx context.Context, result *buildkitelogs.BlobStorageResult) {
-		log.Ctx(ctx).Debug().Str("org", result.Org).Str("pipeline", result.Pipeline).Str("build", result.Build).Str("job", result.Job).Dur("time_taken", result.Duration).Msg("Stored logs to blob storage")
-	})
+	if err != nil {
+		return err
+	}
 
 	return cmd.Run(&commands.Globals{
 		Version:             version,
 		Client:              client,
 		HTTPClient:          httpClient,
-		BuildkiteLogsClient: &mcpbuildkite.BuildkiteLogsAdapter{Client: buildkiteLogsClient},
+		BuildkiteLogsClient: mcpbuildkite.JobLogCache{Cache: logCache},
 		FailureSummary: mcpbuildkite.FailureSummaryConfig{
 			MaxJobs: cli.FailureSummaryMaxJobs,
 		},

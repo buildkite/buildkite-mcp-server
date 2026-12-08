@@ -49,7 +49,8 @@ const (
 )
 
 // Write stores entries as Parquet and returns how many it wrote. metadata
-// is saved in the file footer alongside the format version.
+// is saved in the file footer alongside the format version. Write closes w
+// when w is an io.Closer.
 func Write(w io.Writer, entries iter.Seq2[Entry, error], metadata map[string]string) (rows int64, err error) {
 	pool := memory.NewGoAllocator()
 	writer, err := pqarrow.NewFileWriter(schema, w,

@@ -175,6 +175,19 @@ func mcpLogResult[T any](span oteltrace.Span, response *LogResponse, items []T, 
 	return mcpSanitizedTextResult(span, text.String())
 }
 
+// JobLogCache serves job logs from a joblogs.Cache.
+type JobLogCache struct {
+	Cache *joblogs.Cache
+}
+
+func (c JobLogCache) OpenJobLog(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
+	file, err := c.Cache.Open(ctx, org, pipeline, build, job, ttl, forceRefresh)
+	if err != nil {
+		return nil, err
+	}
+	return jobLogFile{reader: file.Reader, close: file.Close}, nil
+}
+
 // jobLogFile serves a JobLog from a file written by joblogs.Write.
 type jobLogFile struct {
 	reader *joblogs.Reader
