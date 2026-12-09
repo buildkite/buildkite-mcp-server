@@ -305,111 +305,110 @@ matrix:
         "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" buried_test_failure
     mcp_version: source
 
-  # More pairs on the same fixture build, one per fixture step. Uncomment a
-  # pair to run it.
+  # More pairs on the same fixture build, one per fixture step.
   # Transient cache error that cleared, then a fatal migration failure.
-  # - id: diagnose-job-recovered-then-fatal
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params: {}
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-recovered-then-fatal
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" recovered_then_fatal
-  #   mcp_version: source
-  #
-  # - id: diagnose-job-recovered-then-fatal-program-status
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params:
-  #     toolsets: all,program_status
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-recovered-then-fatal
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" recovered_then_fatal
-  #   mcp_version: source
+  - id: diagnose-job-recovered-then-fatal
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params: {}
+    prompt: diagnose-job
+    scenario:
+      id: program-status-recovered-then-fatal
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" recovered_then_fatal
+    mcp_version: source
+
+  - id: diagnose-job-recovered-then-fatal-program-status
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      toolsets: all,program_status
+    prompt: diagnose-job
+    scenario:
+      id: program-status-recovered-then-fatal
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" recovered_then_fatal
+    mcp_version: source
 
   # A job that timed out at an interactive approval prompt.
-  # - id: diagnose-job-timed-out-blocked
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params: {}
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-timed-out-blocked
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" timed_out_blocked
-  #   mcp_version: source
-  #
-  # - id: diagnose-job-timed-out-blocked-program-status
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params:
-  #     toolsets: all,program_status
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-timed-out-blocked
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" timed_out_blocked
-  #   mcp_version: source
+  - id: diagnose-job-timed-out-blocked
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params: {}
+    prompt: diagnose-job
+    scenario:
+      id: program-status-timed-out-blocked
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" timed_out_blocked
+    mcp_version: source
+
+  - id: diagnose-job-timed-out-blocked-program-status
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      toolsets: all,program_status
+    prompt: diagnose-job
+    scenario:
+      id: program-status-timed-out-blocked
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" timed_out_blocked
+    mcp_version: source
 
   # Two tools (lint and typecheck) failing in one job.
-  # - id: diagnose-job-multi-error
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params: {}
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-multi-error-lint-and-typecheck
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" multi_error_lint_and_typecheck
-  #   mcp_version: source
-  #
-  # - id: diagnose-job-multi-error-program-status
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params:
-  #     toolsets: all,program_status
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-multi-error-lint-and-typecheck
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" multi_error_lint_and_typecheck
-  #   mcp_version: source
+  - id: diagnose-job-multi-error
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params: {}
+    prompt: diagnose-job
+    scenario:
+      id: program-status-multi-error-lint-and-typecheck
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" multi_error_lint_and_typecheck
+    mcp_version: source
+
+  - id: diagnose-job-multi-error-program-status
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      toolsets: all,program_status
+    prompt: diagnose-job
+    scenario:
+      id: program-status-multi-error-lint-and-typecheck
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" multi_error_lint_and_typecheck
+    mcp_version: source
 
   # Control: a failed job that emits no program status at all.
-  # - id: diagnose-job-no-markers
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params: {}
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-no-markers-control
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" no_markers_control
-  #   mcp_version: source
-  #
-  # - id: diagnose-job-no-markers-program-status
-  #   agent: claude
-  #   model: claude-opus-4-8
-  #   mode: mcp
-  #   mode_params:
-  #     toolsets: all,program_status
-  #   prompt: diagnose-job
-  #   scenario:
-  #     id: program-status-no-markers-control
-  #     setup: |
-  #       "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" no_markers_control
-  #   mcp_version: source
+  - id: diagnose-job-no-markers
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params: {}
+    prompt: diagnose-job
+    scenario:
+      id: program-status-no-markers-control
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" no_markers_control
+    mcp_version: source
+
+  - id: diagnose-job-no-markers-program-status
+    agent: claude
+    model: claude-opus-4-8
+    mode: mcp
+    mode_params:
+      toolsets: all,program_status
+    prompt: diagnose-job
+    scenario:
+      id: program-status-no-markers-control
+      setup: |
+        "$EVAL_SCRIPTS_DIR/resolve-fixture-job.sh" no_markers_control
+    mcp_version: source
 
   # A no-build scenario: analyze an existing build and propose speedups. Produces
   # only a written proposal — no git push, no new Buildkite build — so it is
