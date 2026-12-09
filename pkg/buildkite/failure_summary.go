@@ -96,9 +96,11 @@ type FailureSummaryLogEntry struct {
 }
 
 type FailureSummaryErrorRecord struct {
-	ID    string `json:"id"`
-	App   string `json:"app"`
-	State string `json:"state"`
+	ID      string `json:"id"`
+	App     string `json:"app"`
+	State   string `json:"state"`
+	Kind    string `json:"kind,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 type FailureSummaryJob struct {

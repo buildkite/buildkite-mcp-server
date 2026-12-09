@@ -140,7 +140,8 @@ func GetJobErrorTail() (mcp.Tool, mcp.ToolHandlerFor[GetJobErrorTailArgs, any], 
 		Description: `First call for "why did this job fail?" when you have a job URL or step URL. Pass url alone, or org_slug, pipeline_slug, and build_number with exactly one of job_id or step_id. ` +
 			"For a finished job, returns the failing step's plain-text log trimmed to the reported failure and the program that reported it (record.app). " +
 			"records lists all open failures in log order; record is the last one. Reports are what programs said about themselves, not verified root causes. " +
-			"State error means the program failed; idle from buildkite-agent means its command or hook was canceled or timed out; blocked means a program was waiting on a person when canceled. " +
+			"State error means the program failed; idle from buildkite-agent means its command or hook was canceled or timed out; blocked means a program was waiting on a person when canceled, and kind says what for (such as permission or question). " +
+			"A record's message, when present, is the program's own short explanation. " +
 			"Requires read_build_logs and, for step lookup, read_builds. Retry shortly if the log is being scanned. " +
 			"record, records, and log are null if no failure was reported; the API returns not found if program status is disabled.",
 		InputSchema: schema,
