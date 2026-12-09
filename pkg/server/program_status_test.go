@@ -18,7 +18,14 @@ import (
 
 func TestFailureSummaryProgramStatus(t *testing.T) {
 	const buildPath = "/v2/organizations/acme/pipelines/web/builds/19"
-	const failureRecord = `{"record":{"id":"tests/unit","app":"test-runner","state":"error"}}`
+	records := map[string]string{
+		"with-record": `{"record":{"id":"deploy/apply","app":"terraform","state":"blocked","kind":"permission","message":"Approve the plan"}}`,
+		"third":       `{"record":{"id":"tests/unit","app":"test-runner","state":"error"}}`,
+	}
+	wantRecords := map[string]*buildkite.FailureSummaryErrorRecord{
+		"with-record": {ID: "deploy/apply", App: "terraform", State: "blocked", Kind: "permission", Message: "Approve the plan"},
+		"third":       {ID: "tests/unit", App: "test-runner", State: "error"},
+	}
 	var disabledOutput string
 	for _, tt := range []struct {
 		name      string
@@ -52,8 +59,9 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 						t.Errorf("unexpected record lookup: %s", r.URL)
 					}
 					w.WriteHeader(tt.apiStatus)
-					if strings.Contains(r.URL.Path, "/with-record/") && tt.apiStatus == http.StatusOK {
-						_, _ = io.WriteString(w, failureRecord)
+					jobID := strings.Split(strings.TrimPrefix(r.URL.Path, buildPath+"/jobs/"), "/")[0]
+					if record, ok := records[jobID]; ok && tt.apiStatus == http.StatusOK {
+						_, _ = io.WriteString(w, record)
 					} else {
 						_, _ = io.WriteString(w, `{"record":null}`)
 					}
@@ -90,9 +98,22 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 			var summary buildkite.BuildFailureSummary
 			require.NoError(t, json.Unmarshal([]byte(output), &summary))
 			require.Len(t, summary.Jobs, 5)
+			var raw struct {
+				Jobs []struct {
+					ID          string         `json:"id"`
+					ErrorRecord map[string]any `json:"error_record"`
+				} `json:"jobs"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(output), &raw))
+			for _, job := range raw.Jobs {
+				if job.ID == "third" {
+					require.NotContains(t, job.ErrorRecord, "kind")
+					require.NotContains(t, job.ErrorRecord, "message")
+				}
+			}
 			for _, job := range summary.Jobs {
-				if job.ID == "with-record" {
-					require.Equal(t, &buildkite.FailureSummaryErrorRecord{ID: "tests/unit", App: "test-runner", State: "error"}, job.ErrorRecord)
+				if want, ok := wantRecords[job.ID]; ok {
+					require.Equal(t, want, job.ErrorRecord)
 					require.True(t, job.ErrorTailAvailable)
 					require.Contains(t, job.Next, "get_job_error_tail")
 				} else {
