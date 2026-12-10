@@ -77,7 +77,7 @@ func (f *File) Close() error { return f.object.Close() }
 
 // rebuildTimeout bounds a shared rebuild so a stalled download or upload
 // cannot wedge singleflight callers indefinitely.
-const rebuildTimeout = 2 * time.Minute
+const rebuildTimeout = 5 * time.Minute
 
 // Open returns the job's log, rebuilding the cached copy when it is missing,
 // when forceRefresh is set, or when the job was still running and the copy
@@ -154,7 +154,7 @@ func (c *Cache) key(org, pipeline, build, job string) (string, error) {
 			return "", fmt.Errorf("invalid job log identifier %q", part)
 		}
 	}
-	return "v1/" + org + "/" + pipeline + "/" + build + "/" + job + ".parquet", nil
+	return "v" + Version + "/" + org + "/" + pipeline + "/" + build + "/" + job + ".parquet", nil
 }
 
 // openFresh returns the cached log when it is still current, or nil.

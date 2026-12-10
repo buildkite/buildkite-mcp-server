@@ -68,12 +68,21 @@ func OpenStore(ctx context.Context, cacheURL string) (Store, io.Closer, error) {
 }
 
 func fileURLDir(u *url.URL) (string, error) {
+	return fileURLDirWithSeparator(u, os.PathSeparator)
+}
+
+func fileURLDirWithSeparator(u *url.URL, sep rune) (string, error) {
 	dir := u.Path
 	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
 		dir = u.Host + u.Path
+	} else if sep != '/' {
+		dir = strings.TrimPrefix(dir, "/")
 	}
 	if dir == "" {
 		return "", fmt.Errorf("parse cache URL %q: missing directory path", u.String())
+	}
+	if sep != '/' {
+		return strings.ReplaceAll(dir, "/", string(sep)), nil
 	}
 	return filepath.FromSlash(dir), nil
 }

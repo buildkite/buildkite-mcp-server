@@ -212,6 +212,11 @@ func TestSearchCaseFolding(t *testing.T) {
 	require.Equal(t, []int64{0}, got(SearchOptions{Pattern: "Killed", CaseSensitive: true}))
 	require.Empty(t, got(SearchOptions{Pattern: "killed", CaseSensitive: true}))
 	require.Equal(t, []int64{2, 3}, got(SearchOptions{Pattern: "kill", InvertMatch: true}))
+
+	// Go's regexp decodes invalid UTF-8 bytes as utf8.RuneError; the prefilter
+	// must not drop those lines by looking for the 3-byte encoding of U+FFFD.
+	invalidUTF8 := openLines(t, []string{"ok", "bad \xff byte", "fine"})
+	require.Equal(t, []found{{Row: 1}}, search(t, invalidUTF8, SearchOptions{Pattern: "bad \ufffd", CaseSensitive: true}))
 }
 
 func TestRequiredLiterals(t *testing.T) {
@@ -227,6 +232,7 @@ func TestRequiredLiterals(t *testing.T) {
 		{".*", nil},
 		{"a|.*", nil},
 		{"(?i)ошибка", nil},
+		{"bad \ufffd", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.pattern, func(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -163,8 +164,9 @@ func requiredLiterals(re *syntax.Regexp) (lits []string, fold, ok bool) {
 	case syntax.OpLiteral:
 		lit := string(re.Rune)
 		fold = re.Flags&syntax.FoldCase != 0
-		// Only ASCII folds can be checked by lower-casing bytes.
-		if lit == "" || (fold && !isASCII(lit)) {
+		// Only ASCII folds can be checked by lower-casing bytes, and Go's
+		// regexp matches raw invalid UTF-8 bytes as utf8.RuneError.
+		if lit == "" || (fold && !isASCII(lit)) || strings.ContainsRune(lit, utf8.RuneError) {
 			return nil, false, false
 		}
 		return []string{lit}, fold, true

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -252,11 +254,36 @@ func TestOpenStoreFileURLs(t *testing.T) {
 		want    DirStore
 		wantErr bool
 	}{
-		{raw: "file:///tmp/bklog", want: DirStore(filepath.FromSlash("/tmp/bklog"))},
-		{raw: "file://localhost/tmp/bklog", want: DirStore(filepath.FromSlash("/tmp/bklog"))},
 		{raw: "file://./bklog", want: DirStore(filepath.FromSlash("./bklog"))},
 		{raw: "file://", wantErr: true},
 		{raw: "file://localhost", wantErr: true},
+	}
+	if os.PathSeparator == '\\' {
+		tests = append(tests,
+			struct {
+				raw     string
+				want    DirStore
+				wantErr bool
+			}{raw: "file:///C:/bklog", want: DirStore(`C:\bklog`)},
+			struct {
+				raw     string
+				want    DirStore
+				wantErr bool
+			}{raw: "file://localhost/C:/bklog", want: DirStore(`C:\bklog`)},
+		)
+	} else {
+		tests = append(tests,
+			struct {
+				raw     string
+				want    DirStore
+				wantErr bool
+			}{raw: "file:///tmp/bklog", want: DirStore("/tmp/bklog")},
+			struct {
+				raw     string
+				want    DirStore
+				wantErr bool
+			}{raw: "file://localhost/tmp/bklog", want: DirStore("/tmp/bklog")},
+		)
 	}
 	for _, tt := range tests {
 		t.Run(tt.raw, func(t *testing.T) {
@@ -268,6 +295,36 @@ func TestOpenStoreFileURLs(t *testing.T) {
 			require.NoError(t, err)
 			defer closer.Close()
 			require.Equal(t, tt.want, store)
+		})
+	}
+
+	// Verify both Unix and Windows file:// path normalization on every OS.
+	sepTests := []struct {
+		name    string
+		sep     rune
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{name: "unix/abs", sep: '/', raw: "file:///tmp/bklog", want: "/tmp/bklog"},
+		{name: "unix/localhost", sep: '/', raw: "file://localhost/tmp/bklog", want: "/tmp/bklog"},
+		{name: "unix/rel", sep: '/', raw: "file://./bklog", want: "./bklog"},
+		{name: "windows/drive", sep: '\\', raw: "file:///C:/bklog", want: `C:\bklog`},
+		{name: "windows/localhost-drive", sep: '\\', raw: "file://localhost/C:/bklog", want: `C:\bklog`},
+		{name: "windows/rel", sep: '\\', raw: "file://./bklog", want: `.\bklog`},
+		{name: "windows/root-only", sep: '\\', raw: "file:///", wantErr: true},
+	}
+	for _, tt := range sepTests {
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := url.Parse(tt.raw)
+			require.NoError(t, err)
+			got, err := fileURLDirWithSeparator(u, tt.sep)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
 		})
 	}
 }
