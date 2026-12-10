@@ -7,6 +7,7 @@ import (
 	"io"
 	"iter"
 	"sort"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -121,7 +122,9 @@ type group struct {
 
 func (g *group) entry(row int64) Entry {
 	i := int(row - g.first)
-	return Entry{Row: row, Timestamp: g.timestamp.Value(i), Content: g.content.Value(i)}
+	// Clone the content so a retained Entry does not keep the row group's
+	// Arrow string buffer alive.
+	return Entry{Row: row, Timestamp: g.timestamp.Value(i), Content: strings.Clone(g.content.Value(i))}
 }
 
 // groupCache keeps the last few decoded row groups, so reading a match and

@@ -202,10 +202,8 @@ func validateSearchPattern(pattern string) error {
 	return nil
 }
 
-// toTerseEntry copies the content so a retained entry does not keep the
-// reader's Arrow record batch alive.
 func toTerseEntry(entry LogEntry) TerseLogEntry {
-	return TerseLogEntry{C: strings.Clone(entry.Content), RN: entry.Row, TS: entry.Timestamp}
+	return TerseLogEntry{C: entry.Content, RN: entry.Row, TS: entry.Timestamp}
 }
 
 func toTerseEntries(entries []LogEntry) []TerseLogEntry {
