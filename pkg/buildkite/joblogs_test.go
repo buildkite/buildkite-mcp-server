@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -404,6 +405,35 @@ func TestMCPLogResult_MatchesGenericSanitizer(t *testing.T) {
 			LogResponse{Results: logItemsPlaceholder},
 			[]TerseSearchResult(nil))
 	})
+}
+
+// TestLogResultStringFields guards mcpLogResult's assumption that content is
+// the only string in a log response: it sanitizes only the fields the
+// sanitize methods name and writes the rest of the response as is. A new
+// string field must be sanitized there before it is added to this list.
+func TestLogResultStringFields(t *testing.T) {
+	var found []string
+	var walk func(typ reflect.Type, path string)
+	walk = func(typ reflect.Type, path string) {
+		switch typ.Kind() {
+		case reflect.String:
+			found = append(found, path)
+		case reflect.Slice, reflect.Array, reflect.Pointer:
+			walk(typ.Elem(), path+"[]")
+		case reflect.Struct:
+			for i := range typ.NumField() {
+				walk(typ.Field(i).Type, path+"."+typ.Field(i).Name)
+			}
+		}
+	}
+	walk(reflect.TypeFor[LogResponse](), "LogResponse")
+	walk(reflect.TypeFor[TerseSearchResult](), "TerseSearchResult")
+
+	require.ElementsMatch(t, []string{
+		"TerseSearchResult.AfterContext[].C",
+		"TerseSearchResult.BeforeContext[].C",
+		"TerseSearchResult.Match.C",
+	}, found)
 }
 
 func TestTailLogsHandler(t *testing.T) {
