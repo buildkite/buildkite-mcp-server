@@ -1,17 +1,22 @@
 package buildkite
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"iter"
 	"regexp"
+	"strings"
 	"time"
 
 	buildkitelogs "github.com/buildkite/buildkite-logs"
+	"github.com/buildkite/buildkite-mcp-server/pkg/sanitize"
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	"github.com/buildkite/buildkite-mcp-server/pkg/utils"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel/attribute"
+	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
 // BuildkiteLogsClient interface for dependency injection (matches upstream library interface)
@@ -57,30 +62,97 @@ type ReadLogsParams struct {
 	Limit int `json:"limit,omitempty" jsonschema:"Maximum entries to return; 0 reads all remaining entries"`
 }
 
+// TerseLogEntry, TerseSearchResult, and LogResponse declare their fields in
+// JSON key order: the generic sanitizer re-encodes results with sorted keys,
+// and mcpLogResult encodes these types directly to the same bytes.
 type TerseLogEntry struct {
-	TS int64  `json:"ts,omitempty"`
 	C  string `json:"c"`
 	RN int64  `json:"rn"`
+	TS int64  `json:"ts,omitempty"`
+}
+
+func (e *TerseLogEntry) sanitize() {
+	e.C = sanitize.SanitizeJSONString(e.C)
 }
 
 // TerseSearchResult mirrors buildkitelogs.SearchResult but with entries
 // reduced to TerseLogEntry, so search_logs matches the {ts,c,rn} format
 // documented for tail_logs and read_logs.
 type TerseSearchResult struct {
-	Match         TerseLogEntry   `json:"match"`
-	BeforeContext []TerseLogEntry `json:"before_context,omitempty"`
 	AfterContext  []TerseLogEntry `json:"after_context,omitempty"`
+	BeforeContext []TerseLogEntry `json:"before_context,omitempty"`
+	Match         TerseLogEntry   `json:"match"`
+}
+
+func (r *TerseSearchResult) sanitize() {
+	for i := range r.AfterContext {
+		r.AfterContext[i].sanitize()
+	}
+	for i := range r.BeforeContext {
+		r.BeforeContext[i].sanitize()
+	}
+	r.Match.sanitize()
 }
 
 // Use the library's types
 type SearchResult = buildkitelogs.SearchResult
 
 type LogResponse struct {
-	Results     any   `json:"results,omitempty"`
 	Entries     any   `json:"entries,omitempty"`
 	MatchCount  int   `json:"match_count,omitempty"`
-	TotalRows   int64 `json:"total_rows,omitempty"`
 	QueryTimeMS int64 `json:"query_time_ms"`
+	Results     any   `json:"results,omitempty"`
+	TotalRows   int64 `json:"total_rows,omitempty"`
+}
+
+// logItemsPlaceholder stands in for a LogResponse's entries or results until
+// mcpLogResult writes the items in its place.
+var logItemsPlaceholder = json.RawMessage("[]")
+
+// mcpLogResult returns the text mcpTextResult would return for response with
+// items in place of logItemsPlaceholder. It sanitizes and encodes one item at
+// a time instead of decoding and re-encoding the whole response, which for
+// large logs costs many times the response size in memory. It clears each
+// item once written so the collector can reclaim it as the response grows.
+func mcpLogResult[T any](span oteltrace.Span, response *LogResponse, items []T, sanitizeItem func(*T)) (*mcp.CallToolResult, any, error) {
+	envelope, err := marshalMultilineJSON(response)
+	if err != nil {
+		return utils.NewToolResultError(fmt.Sprintf("failed to marshal result: %v", err)), nil, nil
+	}
+	// The envelope holds only keys and numbers, so its one "[]" is the placeholder.
+	head, tail, _ := bytes.Cut(envelope, logItemsPlaceholder)
+
+	var text strings.Builder
+	text.Write(head)
+	text.WriteByte('[')
+	var item bytes.Buffer
+	var zero T
+	for i := range items {
+		sanitizeItem(&items[i])
+		compact, err := json.Marshal(items[i])
+		if err != nil {
+			return utils.NewToolResultError(fmt.Sprintf("failed to marshal result: %v", err)), nil, nil
+		}
+		items[i] = zero
+		// marshalMultilineJSON's layout. Its indent is empty, so an item's
+		// bytes do not depend on its nesting depth.
+		item.Reset()
+		if err := json.Indent(&item, compact, "", ""); err != nil {
+			return utils.NewToolResultError(fmt.Sprintf("failed to marshal result: %v", err)), nil, nil
+		}
+		if i > 0 {
+			text.WriteByte(',')
+		}
+		text.WriteByte('\n')
+		text.Write(item.Bytes())
+	}
+	if len(items) > 0 {
+		text.WriteByte('\n')
+	}
+	text.WriteByte(']')
+	text.Write(tail)
+
+	return mcpSanitizedTextResult(span, text.String())
 }
 
 // Use the library's SearchOptions
@@ -117,8 +189,10 @@ func validateSearchPattern(pattern string) error {
 	return nil
 }
 
+// toTerseEntry copies the content so a retained entry does not keep the
+// reader's Arrow record batch alive.
 func toTerseEntry(entry buildkitelogs.ParquetLogEntry) TerseLogEntry {
-	terse := TerseLogEntry{C: entry.CleanContent(true), RN: entry.RowNumber}
+	terse := TerseLogEntry{C: strings.Clone(entry.CleanContent(true)), RN: entry.RowNumber}
 	if entry.HasTime() {
 		terse.TS = entry.Timestamp
 	}
@@ -133,20 +207,12 @@ func toTerseEntries(entries []buildkitelogs.ParquetLogEntry) []TerseLogEntry {
 	return result
 }
 
-func formatLogEntries(entries []buildkitelogs.ParquetLogEntry) any {
-	return toTerseEntries(entries)
-}
-
-func formatSearchResults(results []SearchResult) []TerseSearchResult {
-	terse := make([]TerseSearchResult, len(results))
-	for i, r := range results {
-		terse[i] = TerseSearchResult{
-			Match:         toTerseEntry(r.Match),
-			BeforeContext: toTerseEntries(r.BeforeContext),
-			AfterContext:  toTerseEntries(r.AfterContext),
-		}
+func toTerseSearchResult(result SearchResult) TerseSearchResult {
+	return TerseSearchResult{
+		AfterContext:  toTerseEntries(result.AfterContext),
+		BeforeContext: toTerseEntries(result.BeforeContext),
+		Match:         toTerseEntry(result.Match),
 	}
-	return terse
 }
 
 // SearchLogs implements the search_logs MCP tool
@@ -200,25 +266,23 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 				SeekStart:     int64(params.SeekStart),
 			}
 
-			var results []SearchResult
-			count := 0
+			var results []TerseSearchResult
 			for result, err := range reader.SearchEntriesIter(ctx, opts) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Search error: %v", err)), nil, nil
 				}
 
-				results = append(results, result)
-				count++
+				results = append(results, toTerseSearchResult(result))
 
 				// Apply limit if specified
-				if params.Limit > 0 && count >= params.Limit {
+				if params.Limit > 0 && len(results) >= params.Limit {
 					break
 				}
 			}
 
 			queryTime := time.Since(startTime)
 			response := LogResponse{
-				Results:     formatSearchResults(results),
+				Results:     logItemsPlaceholder,
 				MatchCount:  len(results),
 				QueryTimeMS: queryTime.Milliseconds(),
 			}
@@ -227,7 +291,7 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 				attribute.Int("item_count", len(results)),
 			)
 
-			return mcpTextResult(span, &response)
+			return mcpLogResult(span, &response, results, (*TerseSearchResult).sanitize)
 		},
 		[]string{"read_build_logs"}
 }
@@ -275,19 +339,18 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 
 			startRow := max(fileInfo.RowCount-int64(params.Tail), 0)
 
-			var entries []buildkitelogs.ParquetLogEntry
+			var entries []TerseLogEntry
 			for entry, err := range reader.SeekToRow(ctx, startRow) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Failed to read tail entries: %v", err)), nil, nil
 				}
-				entries = append(entries, entry)
+				entries = append(entries, toTerseEntry(entry))
 			}
 
 			queryTime := time.Since(startTime)
-			formattedEntries := formatLogEntries(entries)
 
 			response := LogResponse{
-				Entries:     formattedEntries,
+				Entries:     logItemsPlaceholder,
 				TotalRows:   fileInfo.RowCount,
 				QueryTimeMS: queryTime.Milliseconds(),
 			}
@@ -296,7 +359,7 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 				attribute.Int("item_count", len(entries)),
 			)
 
-			return mcpTextResult(span, &response)
+			return mcpLogResult(span, &response, entries, (*TerseLogEntry).sanitize)
 		},
 		[]string{"read_build_logs"}
 }
@@ -333,8 +396,7 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 			}
 			defer reader.Close()
 
-			var entries []buildkitelogs.ParquetLogEntry
-			count := 0
+			var entries []TerseLogEntry
 
 			var entryIter iter.Seq2[buildkitelogs.ParquetLogEntry, error]
 			if params.Seek > 0 {
@@ -348,20 +410,18 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 					return utils.NewToolResultError(fmt.Sprintf("Failed to read entries: %v", err)), nil, nil
 				}
 
-				entries = append(entries, entry)
-				count++
+				entries = append(entries, toTerseEntry(entry))
 
 				// Apply limit if specified
-				if params.Limit > 0 && count >= params.Limit {
+				if params.Limit > 0 && len(entries) >= params.Limit {
 					break
 				}
 			}
 
 			queryTime := time.Since(startTime)
-			formattedEntries := formatLogEntries(entries)
 
 			response := LogResponse{
-				Entries:     formattedEntries,
+				Entries:     logItemsPlaceholder,
 				QueryTimeMS: queryTime.Milliseconds(),
 			}
 
@@ -369,7 +429,7 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 				attribute.Int("item_count", len(entries)),
 			)
 
-			return mcpTextResult(span, &response)
+			return mcpLogResult(span, &response, entries, (*TerseLogEntry).sanitize)
 		},
 		[]string{"read_build_logs"}
 }

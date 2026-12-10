@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 )
 
 // SanitizeJSONBytes sanitizes JSON string values and re-marshals the result.
@@ -12,6 +13,17 @@ import (
 // other strings use Sanitize. Keys, numbers, booleans, and nulls pass through unchanged.
 func SanitizeJSONBytes(data []byte, plainTextFields ...string) ([]byte, error) {
 	return sanitizeJSONBytes(data, Sanitize, plainTextFields)
+}
+
+// SanitizeJSONString returns the value SanitizeJSONBytes gives a JSON string
+// encoded from s, so callers can sanitize strings before encoding instead of
+// decoding and re-encoding a whole document. encoding/json replaces each
+// invalid UTF-8 byte with U+FFFD, so this does too before sanitizing.
+func SanitizeJSONString(s string) string {
+	if !utf8.ValidString(s) {
+		s = string([]rune(s))
+	}
+	return Sanitize(s)
 }
 
 // SanitizePlainTextJSONBytes applies non-HTML safety filters to every JSON string value.
