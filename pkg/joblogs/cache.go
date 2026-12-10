@@ -35,7 +35,9 @@ const (
 // API is the part of the Buildkite API the cache uses. Each call uses the
 // credentials of the request in ctx.
 type API interface {
-	JobLogExists(ctx context.Context, org, pipeline, build, job string) (bool, error)
+	// JobLogExists checks access to the log and returns its size in bytes,
+	// or -1 when the size is unknown.
+	JobLogExists(ctx context.Context, org, pipeline, build, job string) (exists bool, size int64, err error)
 	JobState(ctx context.Context, org, pipeline, build, job string) (string, error)
 	DownloadJobLog(ctx context.Context, org, pipeline, build, job string, w io.Writer) error
 }
@@ -91,7 +93,7 @@ func (c *Cache) Open(ctx context.Context, org, pipeline, build, job string, ttl 
 	if err != nil {
 		return nil, err
 	}
-	exists, err := c.api.JobLogExists(ctx, org, pipeline, build, job)
+	exists, size, err := c.api.JobLogExists(ctx, org, pipeline, build, job)
 	if err != nil {
 		return nil, fmt.Errorf("check job log access: %w", err)
 	}
@@ -107,6 +109,12 @@ func (c *Cache) Open(ctx context.Context, org, pipeline, build, job string, ttl 
 		}
 	}
 	span.SetAttributes(attribute.Bool("cache_hit", false))
+
+	// Reject a log the HEAD reports as too large before downloading it. An
+	// unknown size (-1) falls through to the streaming limit in rebuild.
+	if c.options.MaxLogBytes > 0 && size > c.options.MaxLogBytes {
+		return nil, fmt.Errorf("%w: %d bytes exceeds limit of %d bytes", ErrLogTooLarge, size, c.options.MaxLogBytes)
+	}
 
 	// Callers share one rebuild per key. It runs without the first caller's
 	// cancellation (with a bounded timeout), so one caller giving up does not
@@ -293,9 +301,13 @@ type BuildkiteAPI struct {
 	Jobs *buildkite.JobsService
 }
 
-func (a BuildkiteAPI) JobLogExists(ctx context.Context, org, pipeline, build, job string) (bool, error) {
-	exists, _, err := a.Jobs.JobLogExists(ctx, org, pipeline, build, job)
-	return exists, err
+func (a BuildkiteAPI) JobLogExists(ctx context.Context, org, pipeline, build, job string) (bool, int64, error) {
+	exists, resp, err := a.Jobs.JobLogExists(ctx, org, pipeline, build, job)
+	if err != nil || !exists || resp == nil || resp.Response == nil {
+		return exists, -1, err
+	}
+	// The API answers the HEAD with the log's size in Content-Length.
+	return true, resp.ContentLength, nil
 }
 
 func (a BuildkiteAPI) JobState(ctx context.Context, org, pipeline, build, job string) (string, error) {

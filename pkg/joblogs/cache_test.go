@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,18 +21,24 @@ import (
 )
 
 type fakeAPI struct {
-	mu        sync.Mutex
-	log       string
-	state     string
-	denied    bool
-	downloads atomic.Int32
+	mu          sync.Mutex
+	log         string
+	state       string
+	denied      bool
+	unknownSize bool
+	downloads   atomic.Int32
 	// release, when set, blocks downloads until it is closed.
 	release chan struct{}
 	err     error
 }
 
-func (f *fakeAPI) JobLogExists(context.Context, string, string, string, string) (bool, error) {
-	return !f.denied, nil
+func (f *fakeAPI) JobLogExists(context.Context, string, string, string, string) (bool, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.denied || f.unknownSize {
+		return !f.denied, -1, nil
+	}
+	return true, int64(len(f.log)), nil
 }
 
 func (f *fakeAPI) JobState(context.Context, string, string, string, string) (string, error) {
@@ -122,10 +129,62 @@ func TestCacheRejectsUnsafeIdentifiers(t *testing.T) {
 }
 
 func TestCacheLimitsLogSize(t *testing.T) {
-	api := &fakeAPI{state: "passed", log: strings.Repeat("x", 100) + "\n"}
-	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{MaxLogBytes: 50})
-	_, err := c.Open(t.Context(), "org", "pipeline", "42", "job-1", time.Second, false)
-	require.ErrorIs(t, err, ErrLogTooLarge)
+	t.Run("from HEAD Content-Length", func(t *testing.T) {
+		api := &fakeAPI{state: "passed", log: strings.Repeat("x", 100) + "\n"}
+		c := NewCache(DirStore(t.TempDir()), api, CacheOptions{MaxLogBytes: 50})
+		_, err := c.Open(t.Context(), "org", "pipeline", "42", "job-1", time.Second, false)
+		require.ErrorIs(t, err, ErrLogTooLarge)
+		require.Zero(t, api.downloads.Load(), "a log reported as too large should not be downloaded")
+	})
+
+	t.Run("while streaming when size is unknown", func(t *testing.T) {
+		api := &fakeAPI{state: "passed", log: strings.Repeat("x", 100) + "\n", unknownSize: true}
+		c := NewCache(DirStore(t.TempDir()), api, CacheOptions{MaxLogBytes: 50})
+		_, err := c.Open(t.Context(), "org", "pipeline", "42", "job-1", time.Second, false)
+		require.ErrorIs(t, err, ErrLogTooLarge)
+		require.Equal(t, int32(1), api.downloads.Load())
+	})
+}
+
+func TestBuildkiteAPIJobLogExistsSize(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/v2/organizations/org/pipelines/pipe/builds/1/jobs/sized/log":
+			w.Header().Set("Content-Length", "12345")
+			w.WriteHeader(http.StatusOK)
+		case "/v2/organizations/org/pipelines/pipe/builds/1/jobs/unsized/log":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := buildkite.NewOpts(
+		buildkite.WithBaseURL(srv.URL),
+		buildkite.WithHTTPClient(srv.Client()),
+	)
+	require.NoError(t, err)
+	api := BuildkiteAPI{Jobs: client.Jobs}
+
+	exists, size, err := api.JobLogExists(t.Context(), "org", "pipe", "1", "sized")
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, int64(12345), size)
+
+	exists, size, err = api.JobLogExists(t.Context(), "org", "pipe", "1", "unsized")
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, int64(-1), size)
+
+	exists, size, err = api.JobLogExists(t.Context(), "org", "pipe", "1", "missing")
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.Equal(t, int64(-1), size)
 }
 
 func TestCachePassesDownloadErrorsThrough(t *testing.T) {
@@ -185,8 +244,8 @@ type tokenScopedAPI struct {
 	release chan struct{}
 }
 
-func (a *tokenScopedAPI) JobLogExists(context.Context, string, string, string, string) (bool, error) {
-	return true, nil
+func (a *tokenScopedAPI) JobLogExists(context.Context, string, string, string, string) (bool, int64, error) {
+	return true, -1, nil
 }
 
 func (a *tokenScopedAPI) JobState(ctx context.Context, _, _, _, _ string) (string, error) {
