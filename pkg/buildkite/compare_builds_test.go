@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	buildkitelogs "github.com/buildkite/buildkite-logs"
 	"github.com/buildkite/go-buildkite/v5"
 	"github.com/stretchr/testify/require"
 )
@@ -398,8 +397,7 @@ func TestCompareBuildsNoBaselineAndErrors(t *testing.T) {
 }
 
 func TestCompareBuildsLogEvidence(t *testing.T) {
-	path := t.TempDir() + "/logs.parquet"
-	writeTestParquetFile(t, path, []string{strings.Repeat("x", 10000), "failure evidence"})
+	path := newTestJobLog(t, []string{strings.Repeat("x", 10000), "failure evidence"})
 	builds := &MockBuildsClient{GetFunc: func(_ context.Context, _, _, number string, _ *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 		if number == "42" {
 			return buildkite.Build{Number: 42, Branch: "main"}, nil, nil
@@ -418,13 +416,13 @@ func TestCompareBuildsLogEvidence(t *testing.T) {
 		return list, nil, nil
 	}}
 	calls := 0
-	logs := &MockBuildkiteLogsClient{NewReaderFunc: func(ctx context.Context, _, _, number, job string, _ time.Duration, _ bool) (*buildkitelogs.ParquetReader, error) {
+	logs := &MockBuildkiteLogsClient{OpenJobLogFunc: func(ctx context.Context, _, _, number, job string, _ time.Duration, _ bool) (JobLog, error) {
 		calls++
 		require.Equal(t, "42", number)
 		if job == "1" {
 			return nil, errors.New("logs unavailable")
 		}
-		return buildkitelogs.NewParquetReader(path), nil
+		return path, nil
 	}}
 	_, handler, _ := CompareBuilds()
 	res, _, err := handler(ContextWithDeps(context.Background(), ToolDependencies{BuildsClient: builds, JobsClient: jobs, BuildkiteLogsClient: logs}), nil, CompareBuildsArgs{BuildNumber: "42", BaselineBuildNumber: "40"})
@@ -444,8 +442,7 @@ func TestCompareBuildsLogEvidence(t *testing.T) {
 // A job that soft-failed in the baseline and now hard-fails is state_changed,
 // but it blocks the build, so it gets log evidence; new soft failures do not.
 func TestCompareBuildsLogEvidenceForNewlyBlockingStateChange(t *testing.T) {
-	path := t.TempDir() + "/logs.parquet"
-	writeTestParquetFile(t, path, []string{"hard failure evidence"})
+	path := newTestJobLog(t, []string{"hard failure evidence"})
 	builds := &MockBuildsClient{GetFunc: func(_ context.Context, _, _, number string, _ *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 		if number == "42" {
 			return buildkite.Build{Number: 42, Branch: "main"}, nil, nil
@@ -465,9 +462,9 @@ func TestCompareBuildsLogEvidenceForNewlyBlockingStateChange(t *testing.T) {
 		}}, nil, nil
 	}}
 	var logJobs []string
-	logs := &MockBuildkiteLogsClient{NewReaderFunc: func(_ context.Context, _, _, _, job string, _ time.Duration, _ bool) (*buildkitelogs.ParquetReader, error) {
+	logs := &MockBuildkiteLogsClient{OpenJobLogFunc: func(_ context.Context, _, _, _, job string, _ time.Duration, _ bool) (JobLog, error) {
 		logJobs = append(logJobs, job)
-		return buildkitelogs.NewParquetReader(path), nil
+		return path, nil
 	}}
 	_, handler, _ := CompareBuilds()
 	res, _, err := handler(ContextWithDeps(context.Background(), ToolDependencies{BuildsClient: builds, JobsClient: jobs, BuildkiteLogsClient: logs}), nil, CompareBuildsArgs{BuildNumber: "42", BaselineBuildNumber: "40"})
@@ -510,7 +507,7 @@ func TestCompareBuildsLogAuthenticationErrors(t *testing.T) {
 				}
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: number, StepKey: "test", State: state}}}, nil, nil
 			}}
-			logs := &MockBuildkiteLogsClient{NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+			logs := &MockBuildkiteLogsClient{OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 				return nil, tc.err
 			}}
 			_, handler, _ := CompareBuilds()

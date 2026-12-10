@@ -571,7 +571,7 @@ func loadFailureArtifacts(ctx context.Context, client ArtifactsClient, args GetB
 }
 
 func readFailureLogTail(ctx context.Context, client BuildkiteLogsClient, args GetBuildFailureSummaryArgs, job buildkite.Job, tail int) ([]FailureSummaryLogEntry, int64, bool, bool, int, error) {
-	reader, err := newParquetReader(ctx, client, JobLogsBaseParams{
+	reader, err := openJobLog(ctx, client, JobLogsBaseParams{
 		OrgSlug:      args.OrgSlug,
 		PipelineSlug: args.PipelineSlug,
 		BuildNumber:  args.BuildNumber,
@@ -582,17 +582,13 @@ func readFailureLogTail(ctx context.Context, client BuildkiteLogsClient, args Ge
 	}
 	defer reader.Close()
 
-	fileInfo, err := reader.GetFileInfo()
-	if err != nil {
-		return nil, 0, false, false, 0, fmt.Errorf("get log file info: %w", err)
-	}
-
-	startRow := max(fileInfo.RowCount-int64(tail), 0)
-	entries := make([]FailureSummaryLogEntry, 0, min(int(fileInfo.RowCount-startRow), tail))
+	rowCount := reader.RowCount()
+	startRow := max(rowCount-int64(tail), 0)
+	entries := make([]FailureSummaryLogEntry, 0, min(int(rowCount-startRow), tail))
 	contentTruncated := false
-	for entry, readErr := range reader.SeekToRow(ctx, startRow) {
+	for entry, readErr := range reader.Read(ctx, startRow) {
 		if readErr != nil {
-			return nil, fileInfo.RowCount, startRow > 0, contentTruncated, 0, fmt.Errorf("read log tail: %w", readErr)
+			return nil, rowCount, startRow > 0, contentTruncated, 0, fmt.Errorf("read log tail: %w", readErr)
 		}
 		terse := toTerseEntry(entry)
 		var entryContentTruncated bool
@@ -602,7 +598,7 @@ func readFailureLogTail(ctx context.Context, client BuildkiteLogsClient, args Ge
 	}
 
 	entries, omitted, jobTruncated := boundFailureLogEntries(entries, failureSummaryLogJobContentByteLimit)
-	return entries, fileInfo.RowCount, startRow > 0, contentTruncated || jobTruncated, omitted, nil
+	return entries, rowCount, startRow > 0, contentTruncated || jobTruncated, omitted, nil
 }
 
 func boundFailureLogEntries(entries []FailureSummaryLogEntry, limit int) ([]FailureSummaryLogEntry, int, bool) {

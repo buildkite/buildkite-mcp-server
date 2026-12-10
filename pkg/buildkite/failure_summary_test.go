@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	buildkitelogs "github.com/buildkite/buildkite-logs"
 	"github.com/buildkite/go-buildkite/v5"
 	"github.com/stretchr/testify/require"
 )
@@ -33,10 +32,8 @@ func TestGetBuildFailureSummaryToolDefinition(t *testing.T) {
 
 func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 	const rawBody = "**error**: expected `<ok>` & got `bad`\n[report](artifact://reports/結果.html)"
-	failedLog := t.TempDir() + "/failed.parquet"
-	promisedLog := t.TempDir() + "/promised.parquet"
-	writeTestParquetFile(t, failedLog, []string{"setup", "compile error", "build failed"})
-	writeTestParquetFile(t, promisedLog, []string{"tests running", "test failure promised"})
+	failedLog := newTestJobLog(t, []string{"setup", "compile error", "build failed"})
+	promisedLog := newTestJobLog(t, []string{"tests running", "test failure promised"})
 
 	buildsClient := &MockBuildsClient{
 		GetFunc: func(_ context.Context, org, pipeline, number string, options *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
@@ -120,15 +117,15 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 	var logCallsMu sync.Mutex
 	logCalls := map[string][]logCall{}
 	logsClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(_ context.Context, _, _, _, job string, ttl time.Duration, forceRefresh bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(_ context.Context, _, _, _, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
 			logCallsMu.Lock()
 			logCalls[job] = append(logCalls[job], logCall{ttl: ttl, forceRefresh: forceRefresh})
 			logCallsMu.Unlock()
 			switch job {
 			case "job-failed":
-				return buildkitelogs.NewParquetReader(failedLog), nil
+				return failedLog, nil
 			case "job-promised":
-				return buildkitelogs.NewParquetReader(promisedLog), nil
+				return promisedLog, nil
 			default:
 				return nil, errors.New("unexpected log request")
 			}
@@ -374,7 +371,7 @@ func TestGetBuildFailureSummaryEnforcesServerJobLimit(t *testing.T) {
 	var logCallsMu sync.Mutex
 	logCalls := 0
 	logsClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 			logCallsMu.Lock()
 			logCalls++
 			logCallsMu.Unlock()
@@ -409,8 +406,7 @@ func TestGetBuildFailureSummaryEnforcesServerJobLimit(t *testing.T) {
 }
 
 func TestGetBuildFailureSummaryIncludesTimedOutJobAndLog(t *testing.T) {
-	logPath := t.TempDir() + "/timed-out.parquet"
-	writeTestParquetFile(t, logPath, []string{"running", "job timed out"})
+	logPath := newTestJobLog(t, []string{"running", "job timed out"})
 	buildsClient := &MockBuildsClient{
 		GetFunc: func(context.Context, string, string, string, *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 			return buildkite.Build{Number: 1, State: "failed"}, &buildkite.Response{}, nil
@@ -430,9 +426,9 @@ func TestGetBuildFailureSummaryIncludesTimedOutJobAndLog(t *testing.T) {
 		},
 	}
 	logsClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(_ context.Context, _, _, _, job string, _ time.Duration, _ bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(_ context.Context, _, _, _, job string, _ time.Duration, _ bool) (JobLog, error) {
 			require.Equal(t, "timed-out", job)
-			return buildkitelogs.NewParquetReader(logPath), nil
+			return logPath, nil
 		},
 	}
 	include := false
@@ -483,7 +479,7 @@ func TestGetBuildFailureSummaryIncludesExpiredAndDownstreamFailedJobsWithoutLogs
 	}
 	logCalls := 0
 	logsClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 			logCalls++
 			return nil, errors.New("unexpected log request")
 		},
@@ -675,11 +671,10 @@ func TestGetBuildFailureSummaryHonorsContentLimitBytesArg(t *testing.T) {
 		for i := range lines {
 			lines[i] = fmt.Sprintf("line-%02d %s", i, strings.Repeat("x", 200))
 		}
-		logPath := t.TempDir() + "/failed.parquet"
-		writeTestParquetFile(t, logPath, lines)
+		logPath := newTestJobLog(t, lines)
 		logsClient := &MockBuildkiteLogsClient{
-			NewReaderFunc: func(_ context.Context, _, _, _, _ string, _ time.Duration, _ bool) (*buildkitelogs.ParquetReader, error) {
-				return buildkitelogs.NewParquetReader(logPath), nil
+			OpenJobLogFunc: func(_ context.Context, _, _, _, _ string, _ time.Duration, _ bool) (JobLog, error) {
+				return logPath, nil
 			},
 		}
 		logCtx := ContextWithDeps(context.Background(), ToolDependencies{
@@ -821,7 +816,7 @@ func TestGetBuildFailureSummaryPreservesPartialResultForForbiddenOptionalSection
 		},
 	}
 	logsClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 			return nil, forbidden
 		},
 	}
@@ -877,7 +872,7 @@ func TestFailureSummaryOptionalLoadersPropagateUnauthorized(t *testing.T) {
 
 	t.Run("logs", func(t *testing.T) {
 		client := &MockBuildkiteLogsClient{
-			NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+			OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 				return nil, unauthorized
 			},
 		}
@@ -894,7 +889,7 @@ func TestFailureSummaryOptionalLoadersPreserveOrdinaryErrors(t *testing.T) {
 	args := GetBuildFailureSummaryArgs{OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1"}
 
 	logsClient := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 			return nil, errors.New("logs unavailable")
 		},
 	}
@@ -904,11 +899,10 @@ func TestFailureSummaryOptionalLoadersPreserveOrdinaryErrors(t *testing.T) {
 }
 
 func TestReadFailureLogTailBoundsEntryContent(t *testing.T) {
-	logPath := t.TempDir() + "/large.parquet"
-	writeTestParquetFile(t, logPath, []string{strings.Repeat("é", failureSummaryEntryContentByteLimit)})
+	logPath := newTestJobLog(t, []string{strings.Repeat("é", failureSummaryEntryContentByteLimit)})
 	client := &MockBuildkiteLogsClient{
-		NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
-			return buildkitelogs.NewParquetReader(logPath), nil
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
+			return logPath, nil
 		},
 	}
 
