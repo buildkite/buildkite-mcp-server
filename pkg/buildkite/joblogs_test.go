@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/buildkite/buildkite-mcp-server/pkg/joblogs"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -170,13 +171,13 @@ type failingJobLog struct{}
 
 var errFailingJobLog = errors.New("log file unavailable")
 
-func (failingJobLog) RowCount() (int64, error) { return 0, errFailingJobLog }
+func (failingJobLog) RowCount() int64 { return 0 }
 
 func (failingJobLog) Read(context.Context, int64) iter.Seq2[LogEntry, error] {
 	return func(yield func(LogEntry, error) bool) { yield(LogEntry{}, errFailingJobLog) }
 }
 
-func (failingJobLog) Search(context.Context, LogSearchOptions) iter.Seq2[LogMatch, error] {
+func (failingJobLog) Search(context.Context, joblogs.SearchOptions) iter.Seq2[LogMatch, error] {
 	return func(yield func(LogMatch, error) bool) { yield(LogMatch{}, errFailingJobLog) }
 }
 
@@ -448,7 +449,7 @@ func TestTailLogsHandler(t *testing.T) {
 		result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), params)
 		assert.NoError(err)
 		textContent := result.Content[0].(*mcp.TextContent)
-		assert.Contains(textContent.Text, "Failed to get file info")
+		assert.Contains(textContent.Text, "Failed to read tail entries")
 	})
 
 	t.Run("empty log", func(t *testing.T) {

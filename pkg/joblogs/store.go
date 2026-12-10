@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gocloud.dev/blob"
 	_ "gocloud.dev/blob/s3blob" // s3:// cache URLs
@@ -52,7 +53,11 @@ func OpenStore(ctx context.Context, cacheURL string) (Store, io.Closer, error) {
 		return nil, nil, fmt.Errorf("parse cache URL: %w", err)
 	}
 	if u.Scheme == "file" {
-		return DirStore(filepath.FromSlash(u.Host + u.Path)), io.NopCloser(nil), nil
+		dir, err := fileURLDir(u)
+		if err != nil {
+			return nil, nil, err
+		}
+		return DirStore(dir), io.NopCloser(nil), nil
 	}
 
 	bucket, err := blob.OpenBucket(ctx, cacheURL)
@@ -60,6 +65,17 @@ func OpenStore(ctx context.Context, cacheURL string) (Store, io.Closer, error) {
 		return nil, nil, fmt.Errorf("open cache bucket: %w", err)
 	}
 	return &BlobStore{Bucket: bucket}, bucket, nil
+}
+
+func fileURLDir(u *url.URL) (string, error) {
+	dir := u.Path
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		dir = u.Host + u.Path
+	}
+	if dir == "" {
+		return "", fmt.Errorf("parse cache URL %q: missing directory path", u.String())
+	}
+	return filepath.FromSlash(dir), nil
 }
 
 func defaultCacheDir() (string, error) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -41,9 +42,6 @@ type API interface {
 
 // CacheOptions configures a Cache.
 type CacheOptions struct {
-	// Tenant, when set, prefixes every key so deployments that share a store
-	// keep separate caches.
-	Tenant string
 	// MaxLogBytes rejects longer logs with ErrLogTooLarge; 0 means no limit.
 	MaxLogBytes int64
 	// MaxLineBytes truncates longer lines; 0 means DefaultMaxLineBytes.
@@ -58,18 +56,15 @@ type Cache struct {
 	group   singleflight.Group
 }
 
-// segment is a valid key segment: Buildkite slugs, build numbers, job
-// UUIDs, and tenant names all fit, and none can name a parent directory.
+// segment is a valid key segment: Buildkite slugs, build numbers, and job
+// UUIDs all fit, and none can name a parent directory.
 var segment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-func NewCache(store Store, api API, options CacheOptions) (*Cache, error) {
-	if options.Tenant != "" && !segment.MatchString(options.Tenant) {
-		return nil, fmt.Errorf("invalid cache tenant %q: use letters, digits, '.', '_', and '-'", options.Tenant)
-	}
+func NewCache(store Store, api API, options CacheOptions) *Cache {
 	if options.MaxLineBytes <= 0 {
 		options.MaxLineBytes = DefaultMaxLineBytes
 	}
-	return &Cache{store: store, api: api, options: options}, nil
+	return &Cache{store: store, api: api, options: options}
 }
 
 // File is an open cached job log.
@@ -79,6 +74,10 @@ type File struct {
 }
 
 func (f *File) Close() error { return f.object.Close() }
+
+// rebuildTimeout bounds a shared rebuild so a stalled download or upload
+// cannot wedge singleflight callers indefinitely.
+const rebuildTimeout = 2 * time.Minute
 
 // Open returns the job's log, rebuilding the cached copy when it is missing,
 // when forceRefresh is set, or when the job was still running and the copy
@@ -110,16 +109,30 @@ func (c *Cache) Open(ctx context.Context, org, pipeline, build, job string, ttl 
 	span.SetAttributes(attribute.Bool("cache_hit", false))
 
 	// Callers share one rebuild per key. It runs without the first caller's
-	// cancellation, so one caller giving up does not fail the others.
+	// cancellation (with a bounded timeout), so one caller giving up does not
+	// fail the others.
+	leader := false
 	rebuild := c.group.DoChan(key, func() (any, error) {
-		return nil, c.rebuild(context.WithoutCancel(ctx), key, org, pipeline, build, job)
+		leader = true
+		rebuildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rebuildTimeout)
+		defer cancel()
+		return nil, c.rebuild(rebuildCtx, key, org, pipeline, build, job)
 	})
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case result := <-rebuild:
 		if result.Err != nil {
-			return nil, result.Err
+			if !leader && isAuthError(result.Err) {
+				// Another caller's credentials failed during the shared rebuild;
+				// retry with this caller's own context instead of propagating
+				// their 401/403.
+				if err := c.rebuild(ctx, key, org, pipeline, build, job); err != nil {
+					return nil, err
+				}
+			} else {
+				return nil, result.Err
+			}
 		}
 	}
 
@@ -136,16 +149,12 @@ func (c *Cache) Open(ctx context.Context, org, pipeline, build, job string, ttl 
 }
 
 func (c *Cache) key(org, pipeline, build, job string) (string, error) {
-	key := ""
-	if c.options.Tenant != "" {
-		key = c.options.Tenant + "/"
-	}
 	for _, part := range []string{org, pipeline, build, job} {
 		if !segment.MatchString(part) {
 			return "", fmt.Errorf("invalid job log identifier %q", part)
 		}
 	}
-	return "v1/" + key + org + "/" + pipeline + "/" + build + "/" + job + ".parquet", nil
+	return "v1/" + org + "/" + pipeline + "/" + build + "/" + job + ".parquet", nil
 }
 
 // openFresh returns the cached log when it is still current, or nil.
@@ -206,8 +215,10 @@ func (c *Cache) rebuild(ctx context.Context, key, org, pipeline, build, job stri
 
 	raw, rawWriter := io.Pipe()
 	limited := &limitWriter{w: rawWriter, limit: c.options.MaxLogBytes}
+	downloadCtx, cancelDownload := context.WithCancel(ctx)
+	defer cancelDownload()
 	go func() {
-		err := c.api.DownloadJobLog(ctx, org, pipeline, build, job, limited)
+		err := c.api.DownloadJobLog(downloadCtx, org, pipeline, build, job, limited)
 		if err != nil && !errors.Is(err, ErrLogTooLarge) {
 			err = fmt.Errorf("download job log: %w", err)
 		}
@@ -220,7 +231,8 @@ func (c *Cache) rebuild(ctx context.Context, key, org, pipeline, build, job stri
 		terminalKey: strconv.FormatBool(isTerminal(state)),
 		cachedAtKey: time.Now().UTC().Format(time.RFC3339Nano),
 	})
-	// Unblock the download if parsing stopped early.
+	// Abort and unblock the download if parsing stopped early.
+	cancelDownload()
 	_ = raw.CloseWithError(errors.New("parsing stopped"))
 	if err != nil {
 		return err
@@ -257,6 +269,14 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 	n, err := l.w.Write(p)
 	l.written += int64(n)
 	return n, err
+}
+
+// isAuthError reports whether err is a Buildkite 401 or 403 response tied to
+// the caller's credentials.
+func isAuthError(err error) bool {
+	var errResp *buildkite.ErrorResponse
+	return errors.As(err, &errResp) && errResp.Response != nil &&
+		(errResp.Response.StatusCode == http.StatusUnauthorized || errResp.Response.StatusCode == http.StatusForbidden)
 }
 
 // isTerminal reports whether a job in this state can no longer change.

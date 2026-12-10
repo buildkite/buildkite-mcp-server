@@ -26,5 +26,11 @@ func newTestJobLog(t *testing.T, contents []string) JobLog {
 	require.NoError(t, err)
 	reader, err := joblogs.Open(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	require.NoError(t, err)
-	return jobLogFile{reader: reader, close: func() error { return nil }}
+	return testJobLog{Reader: reader}
 }
+
+type testJobLog struct {
+	*joblogs.Reader
+}
+
+func (testJobLog) Close() error { return nil }

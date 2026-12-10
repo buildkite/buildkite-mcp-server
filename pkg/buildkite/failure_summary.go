@@ -582,11 +582,7 @@ func readFailureLogTail(ctx context.Context, client BuildkiteLogsClient, args Ge
 	}
 	defer reader.Close()
 
-	rowCount, err := reader.RowCount()
-	if err != nil {
-		return nil, 0, false, false, 0, fmt.Errorf("get log file info: %w", err)
-	}
-
+	rowCount := reader.RowCount()
 	startRow := max(rowCount-int64(tail), 0)
 	entries := make([]FailureSummaryLogEntry, 0, min(int(rowCount-startRow), tail))
 	contentTruncated := false

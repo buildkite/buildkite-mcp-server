@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/buildkite/go-buildkite/v5"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob/memblob"
 )
@@ -56,13 +59,6 @@ func (f *fakeAPI) set(state, log string) {
 	f.state, f.log = state, log
 }
 
-func newTestCache(t *testing.T, store Store, api API, options CacheOptions) *Cache {
-	t.Helper()
-	c, err := NewCache(store, api, options)
-	require.NoError(t, err)
-	return c
-}
-
 func readContents(t *testing.T, c *Cache, ttl time.Duration, force bool) []string {
 	t.Helper()
 	file, err := c.Open(t.Context(), "org", "pipeline", "42", "job-1", ttl, force)
@@ -78,7 +74,7 @@ func readContents(t *testing.T, c *Cache, ttl time.Duration, force bool) []strin
 
 func TestCacheReusesFinishedJobLogs(t *testing.T) {
 	api := &fakeAPI{state: "passed", log: "\x1b_bk;t=1\aone\ntwo\n"}
-	c := newTestCache(t, DirStore(t.TempDir()), api, CacheOptions{})
+	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{})
 
 	require.Equal(t, []string{"one", "two"}, readContents(t, c, time.Second, false))
 	require.Equal(t, []string{"one", "two"}, readContents(t, c, 0, false))
@@ -90,7 +86,7 @@ func TestCacheReusesFinishedJobLogs(t *testing.T) {
 
 func TestCacheRefreshesRunningJobs(t *testing.T) {
 	api := &fakeAPI{state: "running", log: "partial\n"}
-	c := newTestCache(t, DirStore(t.TempDir()), api, CacheOptions{})
+	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{})
 
 	require.Equal(t, []string{"partial"}, readContents(t, c, time.Hour, false))
 	require.Equal(t, []string{"partial"}, readContents(t, c, time.Hour, false))
@@ -107,7 +103,7 @@ func TestCacheRefreshesRunningJobs(t *testing.T) {
 
 func TestCacheChecksAccessOnEveryOpen(t *testing.T) {
 	api := &fakeAPI{state: "passed", log: "secret\n"}
-	c := newTestCache(t, DirStore(t.TempDir()), api, CacheOptions{})
+	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{})
 	readContents(t, c, time.Second, false)
 
 	api.denied = true
@@ -115,22 +111,8 @@ func TestCacheChecksAccessOnEveryOpen(t *testing.T) {
 	require.ErrorIs(t, err, ErrJobLogUnavailable)
 }
 
-func TestCacheTenantsDoNotShareEntries(t *testing.T) {
-	store := DirStore(t.TempDir())
-	first := &fakeAPI{state: "passed", log: "tenant a\n"}
-	second := &fakeAPI{state: "passed", log: "tenant b\n"}
-
-	require.Equal(t, []string{"tenant a"}, readContents(t, newTestCache(t, store, first, CacheOptions{Tenant: "a"}), time.Second, false))
-	require.Equal(t, []string{"tenant b"}, readContents(t, newTestCache(t, store, second, CacheOptions{Tenant: "b"}), time.Second, false))
-	require.Equal(t, []string{"tenant a"}, readContents(t, newTestCache(t, store, first, CacheOptions{Tenant: "a"}), time.Second, false))
-	require.Equal(t, int32(1), first.downloads.Load())
-
-	_, err := NewCache(store, first, CacheOptions{Tenant: "../b"})
-	require.Error(t, err)
-}
-
 func TestCacheRejectsUnsafeIdentifiers(t *testing.T) {
-	c := newTestCache(t, DirStore(t.TempDir()), &fakeAPI{state: "passed"}, CacheOptions{})
+	c := NewCache(DirStore(t.TempDir()), &fakeAPI{state: "passed"}, CacheOptions{})
 	for _, id := range []string{"..", "a/b", "", ".hidden"} {
 		_, err := c.Open(t.Context(), "org", id, "42", "job-1", time.Second, false)
 		require.ErrorContains(t, err, "invalid job log identifier", id)
@@ -139,21 +121,21 @@ func TestCacheRejectsUnsafeIdentifiers(t *testing.T) {
 
 func TestCacheLimitsLogSize(t *testing.T) {
 	api := &fakeAPI{state: "passed", log: strings.Repeat("x", 100) + "\n"}
-	c := newTestCache(t, DirStore(t.TempDir()), api, CacheOptions{MaxLogBytes: 50})
+	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{MaxLogBytes: 50})
 	_, err := c.Open(t.Context(), "org", "pipeline", "42", "job-1", time.Second, false)
 	require.ErrorIs(t, err, ErrLogTooLarge)
 }
 
 func TestCachePassesDownloadErrorsThrough(t *testing.T) {
 	denied := errors.New("401 unauthorized")
-	c := newTestCache(t, DirStore(t.TempDir()), &fakeAPI{state: "passed", err: denied}, CacheOptions{})
+	c := NewCache(DirStore(t.TempDir()), &fakeAPI{state: "passed", err: denied}, CacheOptions{})
 	_, err := c.Open(t.Context(), "org", "pipeline", "42", "job-1", time.Second, false)
 	require.ErrorIs(t, err, denied)
 }
 
 func TestCacheRebuildsOncePerKey(t *testing.T) {
 	api := &fakeAPI{state: "passed", log: "shared\n", release: make(chan struct{})}
-	c := newTestCache(t, DirStore(t.TempDir()), api, CacheOptions{})
+	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{})
 
 	var wg sync.WaitGroup
 	for range 5 {
@@ -169,16 +151,123 @@ func TestCacheRebuildsOncePerKey(t *testing.T) {
 func TestBlobStore(t *testing.T) {
 	store := &BlobStore{Bucket: memblob.OpenBucket(nil)}
 	api := &fakeAPI{state: "passed", log: "from the bucket\n"}
-	c := newTestCache(t, store, api, CacheOptions{Tenant: "acme"})
+	c := NewCache(store, api, CacheOptions{})
 
 	require.Equal(t, []string{"from the bucket"}, readContents(t, c, time.Second, false))
 	require.Equal(t, []string{"from the bucket"}, readContents(t, c, time.Second, false))
 	require.Equal(t, int32(1), api.downloads.Load())
 
-	exists, err := store.Bucket.Exists(t.Context(), "v1/acme/org/pipeline/42/job-1.parquet")
+	exists, err := store.Bucket.Exists(t.Context(), "v1/org/pipeline/42/job-1.parquet")
 	require.NoError(t, err)
 	require.True(t, exists)
 
 	_, err = store.Open(t.Context(), "missing")
 	require.ErrorIs(t, err, ErrNotExist)
+}
+
+func TestCacheRebuildsDamagedEntry(t *testing.T) {
+	store := DirStore(t.TempDir())
+	require.NoError(t, store.Put(t.Context(), "v1/org/pipeline/42/job-1.parquet", strings.NewReader("not parquet")))
+
+	api := &fakeAPI{state: "passed", log: "rebuilt\n"}
+	c := NewCache(store, api, CacheOptions{})
+	require.Equal(t, []string{"rebuilt"}, readContents(t, c, time.Second, false))
+	require.Equal(t, int32(1), api.downloads.Load())
+}
+
+type tokenCtxKey struct{}
+
+type tokenScopedAPI struct {
+	mu      sync.Mutex
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a *tokenScopedAPI) JobLogExists(context.Context, string, string, string, string) (bool, error) {
+	return true, nil
+}
+
+func (a *tokenScopedAPI) JobState(ctx context.Context, _, _, _, _ string) (string, error) {
+	if ctx.Value(tokenCtxKey{}) == "bad" {
+		a.mu.Lock()
+		select {
+		case <-a.started:
+		default:
+			close(a.started)
+		}
+		a.mu.Unlock()
+		<-a.release
+		return "", &buildkite.ErrorResponse{
+			Response: &http.Response{StatusCode: http.StatusUnauthorized},
+			Message:  "unauthorized",
+		}
+	}
+	return "passed", nil
+}
+
+func (a *tokenScopedAPI) DownloadJobLog(_ context.Context, _, _, _, _ string, w io.Writer) error {
+	_, err := io.WriteString(w, "ok\n")
+	return err
+}
+
+func TestCacheDoesNotFanOutCallerAuthError(t *testing.T) {
+	api := &tokenScopedAPI{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	c := NewCache(DirStore(t.TempDir()), api, CacheOptions{})
+
+	badCtx := context.WithValue(t.Context(), tokenCtxKey{}, "bad")
+	goodCtx := context.WithValue(t.Context(), tokenCtxKey{}, "good")
+
+	badErrCh := make(chan error, 1)
+	go func() {
+		_, err := c.Open(badCtx, "org", "pipeline", "42", "job-1", time.Second, false)
+		badErrCh <- err
+	}()
+	<-api.started
+
+	goodResCh := make(chan error, 1)
+	go func() {
+		f, err := c.Open(goodCtx, "org", "pipeline", "42", "job-1", time.Second, false)
+		if err == nil {
+			_ = f.Close()
+		}
+		goodResCh <- err
+	}()
+	time.Sleep(20 * time.Millisecond) // let good caller join the shared flight
+	close(api.release)
+
+	badErr := <-badErrCh
+	var errResp *buildkite.ErrorResponse
+	require.ErrorAs(t, badErr, &errResp)
+	require.Equal(t, http.StatusUnauthorized, errResp.Response.StatusCode)
+
+	require.NoError(t, <-goodResCh)
+}
+
+func TestOpenStoreFileURLs(t *testing.T) {
+	tests := []struct {
+		raw     string
+		want    DirStore
+		wantErr bool
+	}{
+		{raw: "file:///tmp/bklog", want: DirStore(filepath.FromSlash("/tmp/bklog"))},
+		{raw: "file://localhost/tmp/bklog", want: DirStore(filepath.FromSlash("/tmp/bklog"))},
+		{raw: "file://./bklog", want: DirStore(filepath.FromSlash("./bklog"))},
+		{raw: "file://", wantErr: true},
+		{raw: "file://localhost", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			store, closer, err := OpenStore(t.Context(), tt.raw)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			defer closer.Close()
+			require.Equal(t, tt.want, store)
+		})
+	}
 }

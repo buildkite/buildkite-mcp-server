@@ -26,10 +26,10 @@ type BuildkiteLogsClient interface {
 
 // JobLog reads one job's log. Callers must Close it.
 type JobLog interface {
-	RowCount() (int64, error)
+	RowCount() int64
 	// Read yields entries in file order, starting at the zero-based startRow.
 	Read(ctx context.Context, startRow int64) iter.Seq2[LogEntry, error]
-	Search(ctx context.Context, opts LogSearchOptions) iter.Seq2[LogMatch, error]
+	Search(ctx context.Context, opts joblogs.SearchOptions) iter.Seq2[LogMatch, error]
 	Close() error
 }
 
@@ -38,18 +38,6 @@ type LogEntry = joblogs.Entry
 
 // LogMatch is a search match with its context lines, in file order.
 type LogMatch = joblogs.Match
-
-// LogSearchOptions configures a regex search over a job log.
-type LogSearchOptions struct {
-	Pattern       string
-	CaseSensitive bool
-	InvertMatch   bool
-	Reverse       bool
-	Context       int // overrides BeforeContext and AfterContext when nonzero
-	BeforeContext int
-	AfterContext  int
-	SeekStart     int64
-}
 
 // Common parameter structures for log tools
 type JobLogsBaseParams struct {
@@ -181,42 +169,8 @@ type JobLogCache struct {
 }
 
 func (c JobLogCache) OpenJobLog(ctx context.Context, org, pipeline, build, job string, ttl time.Duration, forceRefresh bool) (JobLog, error) {
-	file, err := c.Cache.Open(ctx, org, pipeline, build, job, ttl, forceRefresh)
-	if err != nil {
-		return nil, err
-	}
-	return jobLogFile{reader: file.Reader, close: file.Close}, nil
+	return c.Cache.Open(ctx, org, pipeline, build, job, ttl, forceRefresh)
 }
-
-// jobLogFile serves a JobLog from a file written by joblogs.Write.
-type jobLogFile struct {
-	reader *joblogs.Reader
-	close  func() error
-}
-
-func (f jobLogFile) RowCount() (int64, error) { return f.reader.RowCount(), nil }
-
-func (f jobLogFile) Read(ctx context.Context, startRow int64) iter.Seq2[LogEntry, error] {
-	return f.reader.Read(ctx, startRow)
-}
-
-func (f jobLogFile) Search(ctx context.Context, opts LogSearchOptions) iter.Seq2[LogMatch, error] {
-	before, after := opts.BeforeContext, opts.AfterContext
-	if opts.Context > 0 {
-		before, after = opts.Context, opts.Context
-	}
-	return f.reader.Search(ctx, joblogs.SearchOptions{
-		Pattern:       opts.Pattern,
-		CaseSensitive: opts.CaseSensitive,
-		InvertMatch:   opts.InvertMatch,
-		Reverse:       opts.Reverse,
-		BeforeContext: before,
-		AfterContext:  after,
-		SeekStart:     opts.SeekStart,
-	})
-}
-
-func (f jobLogFile) Close() error { return f.close() }
 
 func openJobLog(ctx context.Context, client BuildkiteLogsClient, params JobLogsBaseParams) (JobLog, error) {
 	ttl := parseCacheTTL(params.CacheTTL)
@@ -310,14 +264,17 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 			}
 			defer reader.Close()
 
-			opts := LogSearchOptions{
+			before, after := params.BeforeContext, params.AfterContext
+			if params.Context > 0 {
+				before, after = params.Context, params.Context
+			}
+			opts := joblogs.SearchOptions{
 				Pattern:       params.Pattern,
 				CaseSensitive: params.CaseSensitive,
 				InvertMatch:   params.InvertMatch,
 				Reverse:       params.Reverse,
-				Context:       params.Context,
-				BeforeContext: params.BeforeContext,
-				AfterContext:  params.AfterContext,
+				BeforeContext: before,
+				AfterContext:  after,
 				SeekStart:     int64(params.SeekStart),
 			}
 
@@ -387,11 +344,7 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 			}
 			defer reader.Close()
 
-			rowCount, err := reader.RowCount()
-			if err != nil {
-				return utils.NewToolResultError(fmt.Sprintf("Failed to get file info: %v", err)), nil, nil
-			}
-
+			rowCount := reader.RowCount()
 			startRow := max(rowCount-int64(params.Tail), 0)
 
 			var entries []TerseLogEntry

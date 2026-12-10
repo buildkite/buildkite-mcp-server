@@ -34,7 +34,6 @@ var (
 		APITokenFrom1Password string            `help:"The 1Password item to read the Buildkite API token from. Format: 'op://vault/item/field'" env:"BUILDKITE_API_TOKEN_FROM_1PASSWORD"`
 		BaseURL               string            `help:"The base URL of the Buildkite API to use." env:"BUILDKITE_BASE_URL" default:"https://api.buildkite.com/"`
 		CacheURL              string            `help:"Where to cache job logs: a file:// directory or an s3:// bucket URL. Defaults to ~/.bklog, or $TMPDIR/bklog in containers and CI." env:"BKLOG_CACHE_URL"`
-		CacheTenant           string            `help:"Prefix for job log cache keys, so deployments sharing a cache directory or bucket keep separate caches." env:"BKLOG_CACHE_TENANT"`
 		MaxLogBytes           int64             `help:"Maximum log size in bytes. Set to 0 to disable the limit." env:"BKLOG_MAX_LOG_BYTES" default:"104857600"`
 		FailureSummaryMaxJobs int               `help:"Maximum number of problem jobs diagnosed by one failure summary request (default 10, hard max 50; the server may enforce a lower maximum)." name:"failure-summary-max-jobs" env:"BUILDKITE_FAILURE_SUMMARY_MAX_JOBS" default:"10"`
 		MaxLogLineBytes       int               `help:"Maximum log line length in bytes to parse." env:"BKLOG_MAX_LOG_LINE_BYTES" default:"1048576"`
@@ -137,14 +136,10 @@ func run(ctx context.Context, cmd *kong.Context) error {
 	}
 	defer closeLogStore.Close()
 
-	logCache, err := joblogs.NewCache(logStore, joblogs.BuildkiteAPI{Jobs: client.Jobs}, joblogs.CacheOptions{
-		Tenant:       cli.CacheTenant,
+	logCache := joblogs.NewCache(logStore, joblogs.BuildkiteAPI{Jobs: client.Jobs}, joblogs.CacheOptions{
 		MaxLogBytes:  cli.MaxLogBytes,
 		MaxLineBytes: cli.MaxLogLineBytes,
 	})
-	if err != nil {
-		return err
-	}
 
 	return cmd.Run(&commands.Globals{
 		Version:             version,

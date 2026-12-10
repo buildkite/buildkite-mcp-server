@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/apache/arrow-go/v18/parquet"
+	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -77,6 +80,21 @@ func TestParseTruncatesLongLines(t *testing.T) {
 	require.Equal(t, strings.Repeat("a", 25)+"... [truncated]", entries[0].Content)
 	require.Equal(t, strings.Repeat("b", 40), entries[1].Content, "a line of exactly the limit is kept")
 	require.Equal(t, "next", entries[2].Content)
+
+	// Truncating inside a multi-byte UTF-8 rune backs up to a rune boundary.
+	utf8Line := strings.Repeat("é", 25) + "\n" // 50 bytes > 40; cut at 25 lands mid-rune
+	got := parseAll(t, utf8Line, 40)
+	require.Len(t, got, 1)
+	require.Equal(t, strings.Repeat("é", 12)+truncationSuffix, got[0].Content)
+	require.True(t, utf8.ValidString(got[0].Content))
+
+	// A limit smaller than the suffix still bounds the line length.
+	tiny := parseAll(t, strings.Repeat("x", 20)+"\n", 8)
+	require.LessOrEqual(t, len(tiny[0].Content), 8)
+
+	// Non-positive limits fall back to DefaultMaxLineBytes without panicking.
+	require.Equal(t, []Entry{{Row: 0, Content: "hello"}}, parseAll(t, "hello\n", 0))
+	require.Equal(t, []Entry{{Row: 0, Content: "hello"}}, parseAll(t, "hello\n", -5))
 }
 
 func TestWriteAndReadAcrossRowGroups(t *testing.T) {
@@ -108,14 +126,24 @@ func TestWriteAndReadAcrossRowGroups(t *testing.T) {
 }
 
 func TestOpenRejectsOtherVersions(t *testing.T) {
-	var buf bytes.Buffer
-	_, err := Write(&buf, Parse(strings.NewReader("x\n"), DefaultMaxLineBytes), map[string]string{VersionKey: "0"})
-	require.NoError(t, err)
-	// The caller's value is appended after Write's, and FindValue returns the first.
-	_, err = Open(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
-	require.NoError(t, err)
+	writeRaw := func(version string) []byte {
+		var buf bytes.Buffer
+		w, err := pqarrow.NewFileWriter(schema, &buf, parquet.NewWriterProperties(), pqarrow.DefaultWriterProps())
+		require.NoError(t, err)
+		if version != "" {
+			require.NoError(t, w.AppendKeyValueMetadata(VersionKey, version))
+		}
+		require.NoError(t, w.Close())
+		return buf.Bytes()
+	}
 
-	_, err = Open(bytes.NewReader([]byte("not parquet")), 11)
+	for _, version := range []string{"", "0", "99"} {
+		data := writeRaw(version)
+		_, err := Open(bytes.NewReader(data), int64(len(data)))
+		require.ErrorIs(t, err, ErrUnsupportedVersion, "version=%q", version)
+	}
+
+	_, err := Open(bytes.NewReader([]byte("not parquet")), 11)
 	require.Error(t, err)
 }
 

@@ -10,6 +10,7 @@ import (
 	"iter"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultMaxLineBytes is the longest log line kept before truncation.
@@ -23,8 +24,12 @@ var oscStart = []byte("\x1b_bk;t=")
 // Parse reads a raw job log and yields one entry per line, in order. Each
 // entry carries the agent's timestamp, when present, and its text with ANSI
 // codes and surrounding whitespace removed. Lines longer than maxLineBytes
-// are truncated and end in "... [truncated]".
+// are truncated and end in "... [truncated]". Non-positive maxLineBytes uses
+// DefaultMaxLineBytes.
 func Parse(r io.Reader, maxLineBytes int) iter.Seq2[Entry, error] {
+	if maxLineBytes <= 0 {
+		maxLineBytes = DefaultMaxLineBytes
+	}
 	return func(yield func(Entry, error) bool) {
 		br := bufio.NewReaderSize(r, 64*1024)
 		for row := int64(0); ; row++ {
@@ -75,7 +80,15 @@ func readLine(br *bufio.Reader, maxBytes int) ([]byte, error) {
 	line = bytes.TrimSuffix(line, []byte{'\n'})
 	line = bytes.TrimSuffix(line, []byte{'\r'})
 	if len(line) > maxBytes {
-		line = append(line[:max(maxBytes-len(truncationSuffix), 0)], truncationSuffix...)
+		if maxBytes <= len(truncationSuffix) {
+			line = []byte(truncationSuffix[:maxBytes])
+		} else {
+			cut := maxBytes - len(truncationSuffix)
+			for cut > 0 && !utf8.RuneStart(line[cut]) {
+				cut--
+			}
+			line = append(line[:cut], truncationSuffix...)
+		}
 	}
 	return line, nil
 }
