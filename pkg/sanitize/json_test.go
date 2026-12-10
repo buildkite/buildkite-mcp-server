@@ -135,3 +135,28 @@ func TestSanitizeJSONBytes_RoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(result, &resultAny))
 	require.Equal(t, inputAny, resultAny)
 }
+
+// FuzzSanitizeJSONString checks that sanitizing a string before encoding gives
+// the same JSON as encoding it and sanitizing the document.
+func FuzzSanitizeJSONString(f *testing.F) {
+	for _, s := range []string{
+		"plain",
+		"<script>alert(1)</script><b>ok</b> a & b",
+		"zero\u200bwidth \u2028 \U000E0041 \x00\x1b\x7f\t\r\n",
+		"invalid \xff\xfe \xed\xa0\x80 \xe2\x80\xe2\x80\x8b <sys\xfftem> <b\xff>",
+		"[INST] <<SYS>> <|im_start|> x\n\nHuman: hi <system>",
+		"```system prompt\nx\n```",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		encoded, err := json.Marshal(s)
+		require.NoError(t, err)
+		want, err := SanitizeJSONBytes(encoded)
+		require.NoError(t, err)
+
+		got, err := json.Marshal(SanitizeJSONString(s))
+		require.NoError(t, err)
+		require.Equal(t, string(want), string(got))
+	})
+}
