@@ -132,12 +132,12 @@ func TestNewPerRequestServerFactory_DisabledToolsetsCannotBeReenabled(t *testing
 		absent         []string
 		present        string
 	}{
-		{name: "server defaults", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs"}, present: "get_build"},
-		{name: "per-request override", toolsetsHeader: toolsets.ToolsetLogs, disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs"}},
-		{name: "all override", toolsetsHeader: "all", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs"}, present: "retry_job"},
-		{name: "retries override", toolsetsHeader: "retries", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs"}, present: "retry_job"},
-		{name: "logs and retries override", toolsetsHeader: "logs,retries", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs"}, present: "retry_job"},
-		{name: "invalid override", toolsetsHeader: "invalid", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs"}, present: "get_build"},
+		{name: "server defaults", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}, present: "get_build"},
+		{name: "per-request override", toolsetsHeader: toolsets.ToolsetLogs, disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}},
+		{name: "all override", toolsetsHeader: "all", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}, present: "retry_job"},
+		{name: "retries override", toolsetsHeader: "retries", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}, present: "retry_job"},
+		{name: "logs and retries override", toolsetsHeader: "logs,retries", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}, present: "retry_job"},
+		{name: "invalid override", toolsetsHeader: "invalid", disabled: toolsets.ToolsetLogs, absent: []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}, present: "get_build"},
 		{name: "builds disabled", toolsetsHeader: "retries", disabled: toolsets.ToolsetBuilds, absent: []string{"get_build", "list_jobs", "retry_job", "retry_failed_jobs"}, present: "tail_logs"},
 		{name: "retries disabled", toolsetsHeader: "builds,logs", disabled: toolsets.ToolsetRetries, absent: []string{"get_build", "tail_logs", "retry_job", "retry_failed_jobs"}, present: "create_build"},
 		{name: "all disabled with opt-in named", toolsetsHeader: "all,program_status", disabled: toolsets.ToolsetAll, absent: []string{"get_job_error_tail", "get_build", "tail_logs"}},

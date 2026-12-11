@@ -6,7 +6,7 @@ This guide explains how to effectively use the Buildkite MCP server's log tools 
 
 This guide covers the full server. Only follow steps for tools advertised in your current session; never call an unavailable tool. Toolset settings and `--minimum-access` can exclude tools described below.
 
-In minimum-access mode, `get_build_failure_summary`, `compare_builds`, `tail_logs`, `search_logs`, and `read_logs` are unavailable. Skip the log workflow below. Instead, use available build and job inspection tools (`get_build`, `list_jobs`, `get_job`) to inspect states and exit statuses, and explain that log-based diagnosis is unavailable in this mode. Supply the organization slug yourself; `user_token_organization` is also unavailable.
+In minimum-access mode, `get_build_failure_summary`, `compare_builds`, `tail_logs`, `search_logs`, `read_logs`, and `list_log_sections` are unavailable. Skip the log workflow below. Instead, use available build and job inspection tools (`get_build`, `list_jobs`, `get_job`) to inspect states and exit statuses, and explain that log-based diagnosis is unavailable in this mode. Supply the organization slug yourself; `user_token_organization` is also unavailable.
 
 ## Table of Contents
 - [Tools Overview](#tools-overview)
@@ -55,6 +55,11 @@ Recommended starting values: use `context: 3`, `limit: 10-20`, and leave boolean
 **Use when you need to read a specific section** of logs in order, using a row number found via search_logs.
 
 Always set `limit` — logs can be very large.
+
+### 5. list_log_sections - For One Part of a Log
+Lists the sections programs marked in a job's log with program status reports, such as each agent hook (`hook/agent/environment`, `hook/plugin/<name>/pre-command`). Works for passing jobs as well as failed ones. Each section has its last state (`working`, `done`, `error`, `blocked`, `idle`), an optional `msg`, start and end timestamps, and `first_rn` and `last_rn` row numbers.
+
+Pass a section id as `section` to `tail_logs`, `search_logs`, or `read_logs` to look only at that section and the sections beneath it, such as every plugin hook with `hook/plugin`. Row numbers stay the log's row numbers, and search context stops at the section's edges. Logs without reports return no sections.
 
 ## Debugging Workflow
 

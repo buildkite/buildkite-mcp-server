@@ -491,6 +491,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.SearchLogs),
 				newToolDef(buildkite.TailLogs),
 				newToolDef(buildkite.ReadLogs),
+				newToolDef(buildkite.ListLogSections),
 				newToolDef(buildkite.RetryJob),
 				newToolDef(buildkite.RetryFailedJobs),
 			},
@@ -535,6 +536,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.SearchLogs),
 				newToolDef(buildkite.TailLogs),
 				newToolDef(buildkite.ReadLogs),
+				newToolDef(buildkite.ListLogSections),
 			},
 		},
 		ToolsetAnnotations: {

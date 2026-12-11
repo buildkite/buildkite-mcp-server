@@ -63,7 +63,7 @@ Each row is one UTC day of raw usage for the resource, split by pipeline, suite,
 The `retries` toolset supports investigating failures and retrying jobs without
 broader build-write access. It includes `list_builds`, `get_build`,
 `wait_for_build`, `list_jobs`, `get_job`, `get_job_concurrency`, `get_job_diagnostics`, `search_logs`, `tail_logs`, `read_logs`,
-`retry_job`, and `retry_failed_jobs`. It requires `read_builds`,
+`list_log_sections`, `retry_job`, and `retry_failed_jobs`. It requires `read_builds`,
 `read_build_logs`, and `retry_builds` scopes, not `write_builds`.
 
 ```bash
