@@ -471,6 +471,10 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 				attribute.String("section", params.Section),
 			)
 
+			if params.Seek < 0 {
+				return utils.NewToolResultError(fmt.Sprintf("Failed to read entries: start row must not be negative: %d", params.Seek)), nil, nil
+			}
+
 			deps := DepsFromContext(ctx)
 			reader, err := openJobLog(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
 			if err != nil {

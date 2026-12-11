@@ -77,7 +77,6 @@ func TestParse(t *testing.T) {
 }
 
 func TestParseProgramStatus(t *testing.T) {
-	report := func(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
 	raw := "\x1b_bk;t=1\abefore any hook\n" +
 		// A hook header opens a record; reports end with ST or BEL.
 		"\x1b_bk;t=2\a~~~ Running hook a" + report("state=working:id=hook/a:app=agent:msg=UnVubmluZw==") + "\n" +
@@ -382,4 +381,132 @@ func TestSearchInSection(t *testing.T) {
 	require.Equal(t, []found{{Row: 7, Before: []int64{6}}}, search(t, r, SearchOptions{Pattern: "error", Section: "hook/ab", BeforeContext: 2, AfterContext: 2}))
 	require.Equal(t, []found{{Row: 4}, {Row: 2}}, search(t, r, SearchOptions{Pattern: "error", Section: "hook/a", Reverse: true}))
 	require.Empty(t, search(t, r, SearchOptions{Pattern: "error", Section: "hook/b"}))
+}
+
+func TestParseProgramStatusSpecEdgeCases(t *testing.T) {
+	// Unterminated report on a truncated line must not fabricate a root report.
+	truncated := "\x1b_bk;t=1\a" + strings.Repeat("a", 30) + "\x1b]7501;state=working:id=hook/a\x1b\\\n"
+	entries := parseAll(t, truncated, 55)
+	require.Len(t, entries, 1)
+	require.Empty(t, entries[0].Reports)
+	require.Empty(t, entries[0].Section)
+
+	// An aborted report before another escape sequence must preserve the next ESC
+	// so stripANSI removes the following CSI color code cleanly.
+	aborted := "\x1b_bk;t=1\ahi \x1b]7501;state=working:id=hook/a\x1b[31mred\x1b[0m\n"
+	entries = parseAll(t, aborted, DefaultMaxLineBytes)
+	require.Equal(t, []Entry{{Row: 0, Timestamp: 1, Content: "hi red"}}, entries)
+
+	// Malformed id (illegal byte or explicit empty id) must discard the report,
+	// never fall back to the root record and clear open sections.
+	badClear := "\x1b_bk;t=1\a~~~ a" + report("state=working:id=hook/a") + "\n" +
+		"\x1b_bk;t=2\astill a" +
+		report("state=clear:id=hook/bad!id") +
+		report("state=clear:id=") +
+		report("state=done:id=hook/a:msg=bad!base64") +
+		report("state=done:id=hook/a:msg=QQ=====") +
+		report("state=done:id=hook/a:msg=/w==") + // invalid UTF-8 0xff
+		report("state=done:id=hook/a:title=AQ==") + // control char in title
+		report("?") +
+		report("state=done:id=hook/a:seventeencharkeys=1") +
+		report("state=done:id=hook/a:app="+strings.Repeat("x", 33)) + "\n"
+	entries = parseAll(t, badClear, DefaultMaxLineBytes)
+	require.Len(t, entries, 2)
+	require.Equal(t, "hook/a", entries[1].Section)
+	require.Empty(t, entries[1].Reports)
+
+	// Length boundaries: 128-byte id accepted, 129-byte rejected;
+	// 2048-byte decoded msg accepted, 2049-byte (2732 unpadded base64) rejected.
+	id128 := strings.Repeat("a", 31) + "/" + strings.Repeat("b", 31) + "/" + strings.Repeat("c", 31) + "/" + strings.Repeat("d", 32)
+	require.Len(t, id128, 128)
+	id129 := id128 + "e"
+	_, ok := parseReport("state=working:id=" + id128)
+	require.True(t, ok)
+	_, ok = parseReport("state=working:id=" + id129)
+	require.False(t, ok)
+
+	msg2048 := strings.Repeat("QUFB", 682) + "QVE=" // 2046 + 2 = 2048 bytes decoded
+	msg2049 := strings.Repeat("A", 2732)            // 2732 unpadded base64 chars = 2049 bytes decoded
+	parsed, ok := parseReport("state=working:msg=" + msg2048)
+	require.True(t, ok)
+	require.Len(t, parsed.Msg, 2048)
+	_, ok = parseReport("state=working:msg=" + msg2049)
+	require.False(t, ok)
+
+	// Unpadded base64 is accepted; repeated progress resets to -1 when invalid.
+	parsed, ok = parseReport("state=working:id=hook/a:msg=UnVubmluZw:progress=50:progress=bad")
+	require.True(t, ok)
+	require.Equal(t, "Running", parsed.Msg)
+	require.Equal(t, int32(-1), parsed.Progress)
+
+	// Report-only log with no text yields no empty rows and no sections.
+	reportOnly := "\x1b_bk;t=1\a" + report("state=working:id=hook/a") + "\n" +
+		"\x1b_bk;t=2\a" + report("state=done:id=hook/a") + "\n"
+	require.Empty(t, parseAll(t, reportOnly, DefaultMaxLineBytes))
+}
+
+func TestSectionTreeHierarchyInheritanceAndPruning(t *testing.T) {
+	r := openLines(t, []string{
+		// Root sets app; descendants inherit it unless they override.
+		"start" + report("state=working:app=buildkite-agent"),
+		"~~~ deploy" + report("state=working:id=deploy"),
+		"~~~ us-east" + report("state=working:id=deploy/us-east:app=terraform"),
+		// Root report and parent progress update must not mask open child deploy/us-east.
+		"apply 1" + report("state=working:app=buildkite-agent:msg=YnVzeQ==") + report("state=working:id=deploy:progress=50"),
+		"apply 2" + report("state=working:id=deploy/us-east/plan:progress=80"),
+		// Targeted clear closes deploy/us-east subtree while leaving deploy open.
+		"after us-east" + report("state=clear:id=deploy/us-east"),
+		// Zero-row record (opens and closes before any row gets its section) is pruned.
+		"noop" + report("state=working:id=hook/empty") + report("state=error:id=hook/empty"),
+		// Idle closes deploy; sibling hook/b stays open until EOF.
+		"~~~ b" + report("state=idle:id=deploy") + report("state=working:id=hook/b"),
+		"b output",
+	})
+
+	// Row 3 (apply 1) stayed inside deploy/us-east despite root + parent updates.
+	ranges, err := r.SectionRanges(t.Context(), "deploy/us-east/")
+	require.NoError(t, err)
+	require.Equal(t, []RowRange{{2, 5}}, ranges)
+
+	// A bare "/" must not match the whole log.
+	slashRanges, err := r.SectionRanges(t.Context(), "/")
+	require.NoError(t, err)
+	require.Empty(t, slashRanges)
+
+	sections, err := r.Sections(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []Section{
+		{ID: "deploy", State: "idle", App: "buildkite-agent", Progress: -1, StartTime: 1001, EndTime: 1007, FirstRow: 1, LastRow: 6, Rows: 6},
+		{ID: "deploy/us-east", State: "working", App: "terraform", Progress: -1, StartTime: 1002, EndTime: 1005, FirstRow: 2, LastRow: 4, Rows: 3},
+		{ID: "deploy/us-east/plan", State: "working", App: "terraform", Progress: 80, StartTime: 1004, EndTime: 1005, FirstRow: 4, LastRow: 4, Rows: 1},
+		{ID: "hook/b", State: "working", App: "buildkite-agent", Progress: -1, StartTime: 1007, FirstRow: 7, LastRow: 8, Rows: 2},
+	}, sections)
+}
+
+func TestSectionsParentReportedAfterChildAndNoReports(t *testing.T) {
+	// Parent reported only after child still rolls up child rows, matching SectionRanges.
+	r := openLines(t, []string{
+		"~~~ step" + report("state=working:id=hook/a/step"),
+		"step line",
+		"done" + report("state=done:id=hook/a/step") + report("state=error:id=hook/a:msg=ZmFpbGVk"),
+	})
+	sections, err := r.Sections(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []Section{
+		{ID: "hook/a/step", State: "done", Progress: -1, StartTime: 1000, EndTime: 1002, FirstRow: 0, LastRow: 1, Rows: 2},
+		{ID: "hook/a", State: "error", Msg: "failed", Progress: -1, StartTime: 1002, EndTime: 1002, FirstRow: 0, LastRow: 1, Rows: 2},
+	}, sections)
+
+	// Empty log and multi-group report-free log return no sections.
+	emptySections, err := openLines(t, nil).Sections(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, emptySections)
+
+	plain := make([]string, rowGroupRows+5)
+	for i := range plain {
+		plain[i] = "plain"
+	}
+	noReportSections, err := openLines(t, plain).Sections(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, noReportSections)
 }

@@ -169,9 +169,6 @@ func (c *groupCache) group(index int) (*group, error) {
 }
 
 func (r *Reader) loadGroup(ctx context.Context, index int) (*group, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	// Entries leave out Section and Reports: decoding them would slow every
 	// read and search, and Sections and SectionRanges answer from them.
 	columns, err := r.readGroup(ctx, index, []int{timestampLeaf, contentLeaf})
@@ -181,8 +178,8 @@ func (r *Reader) loadGroup(ctx context.Context, index int) (*group, error) {
 	return &group{
 		index:     index,
 		first:     r.starts[index],
-		timestamp: columns[timestampField].(*array.Int64),
-		content:   columns[contentField].(*array.String),
+		timestamp: columns[0].(*array.Int64),
+		content:   columns[1].(*array.String),
 	}, nil
 }
 
@@ -190,6 +187,9 @@ func (r *Reader) loadGroup(ctx context.Context, index int) (*group, error) {
 // array per column. Like groupCache, it leaves the arrays' memory to the
 // garbage collector.
 func (r *Reader) readGroup(ctx context.Context, index int, leaves []int) ([]arrow.Array, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	table, err := r.fr.ReadRowGroups(ctx, leaves, []int{index})
 	if err != nil {
 		return nil, fmt.Errorf("read row group %d: %w", index, err)

@@ -37,8 +37,8 @@ func Parse(r io.Reader, maxLineBytes int) iter.Seq2[Entry, error] {
 	}
 	return func(yield func(Entry, error) bool) {
 		br := bufio.NewReaderSize(r, 64*1024)
+		tracker := newStatusTree()
 		var (
-			tracker sectionTracker
 			pending []Report
 			prev    *Entry
 			row     int64
@@ -60,10 +60,10 @@ func Parse(r io.Reader, maxLineBytes int) iter.Seq2[Entry, error] {
 			pending = append(pending, reports...)
 			entry.Reports, pending = pending, nil
 			for _, report := range entry.Reports {
-				tracker.apply(report)
+				tracker.applyLive(report)
 			}
 			entry.Row = row
-			entry.Section = tracker.section()
+			entry.Section = tracker.activeSection()
 			row++
 			// Hold each entry back one line, so trailing reports can join it.
 			if prev != nil && !yield(*prev, nil) {

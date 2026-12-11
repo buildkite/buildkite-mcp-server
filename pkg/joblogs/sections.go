@@ -34,19 +34,28 @@ type RowRange struct {
 	Start, End int64
 }
 
-// Sections returns every program status record in the log, in the order
-// they first reported. It reads only the section and status columns.
+// Sections returns every named program status record that covers at least one
+// log row, in the order they first reported. It builds the OSC 7501 record
+// tree, inherits app from ancestors, rolls up descendant row bounds, and
+// prunes unreported intermediate nodes, the root record, and zero-row records.
 func (r *Reader) Sections(ctx context.Context) ([]Section, error) {
-	var sections []Section
-	index := map[string]int{}
-	// rowSection and rowRecords cache the records a row's section belongs
-	// to, which change only when a record opens or closes.
-	var rowSection string
-	var rowRecords []int
+	tree := newStatusTree()
+	var (
+		lastSection string
+		lastNode    *statusNode
+	)
 
 	for g := range len(r.starts) - 1 {
-		leaves := []int{sectionLeaf}
 		hasReports := r.groupHasReports(g)
+		allNullSection := r.groupAllNullSection(g)
+		if !hasReports && (!tree.reported || allNullSection) {
+			continue
+		}
+
+		var leaves []int
+		if !allNullSection {
+			leaves = append(leaves, sectionLeaf)
+		}
 		if hasReports {
 			leaves = append(leaves, statusLeaves...)
 		}
@@ -54,73 +63,41 @@ func (r *Reader) Sections(ctx context.Context) ([]Section, error) {
 		if err != nil {
 			return nil, err
 		}
-		names := columns[0].(*array.String)
-		var status *array.List
-		var reports *array.Struct
+
+		var (
+			names   *array.String
+			status  *array.List
+			reports *array.Struct
+			col     int
+		)
+		if !allNullSection {
+			names = columns[col].(*array.String)
+			col++
+		}
 		if hasReports {
-			status = columns[1].(*array.List)
+			status = columns[col].(*array.List)
 			reports = status.ListValues().(*array.Struct)
 		}
 
-		for i := range names.Len() {
+		groupRows := int(r.starts[g+1] - r.starts[g])
+		for i := range groupRows {
 			if hasReports && status.IsValid(i) {
 				start, end := status.ValueOffsets(i)
 				for j := int(start); j < int(end); j++ {
-					report := reportAt(reports, j)
-					if report.State == "clear" {
-						for k := range sections {
-							s := &sections[k]
-							if s.EndTime == 0 && (report.ID == "" || s.ID == report.ID || strings.HasPrefix(s.ID, report.ID+"/")) {
-								s.EndTime = report.Timestamp
-							}
-						}
-						continue
-					}
-					k, ok := index[report.ID]
-					if !ok {
-						k = len(sections)
-						index[report.ID] = k
-						sections = append(sections, Section{ID: report.ID, StartTime: report.Timestamp, FirstRow: -1, LastRow: -1})
-						rowSection, rowRecords = "", nil // a new record may own the current section
-					}
-					s := &sections[k]
-					s.State, s.Kind, s.App, s.Msg, s.Progress = report.State, report.Kind, report.App, report.Msg, report.Progress
-					s.EndTime = 0
-					if report.State != "working" && report.State != "blocked" {
-						s.EndTime = report.Timestamp
-					}
+					tree.applyHistory(reportAt(reports, j))
 				}
 			}
-
-			if names.IsNull(i) {
+			if names == nil || names.IsNull(i) {
 				continue
 			}
-			if name := names.Value(i); rowRecords == nil || name != rowSection {
-				rowSection = strings.Clone(name)
-				rowRecords = rowRecords[:0:0]
-				for id := rowSection; ; {
-					if k, ok := index[id]; ok {
-						rowRecords = append(rowRecords, k)
-					}
-					parent := strings.LastIndexByte(id, '/')
-					if parent == -1 {
-						break
-					}
-					id = id[:parent]
-				}
+			if name := names.Value(i); lastNode == nil || name != lastSection {
+				lastSection = strings.Clone(name)
+				lastNode = tree.node(lastSection)
 			}
-			row := r.starts[g] + int64(i)
-			for _, k := range rowRecords {
-				s := &sections[k]
-				if s.FirstRow == -1 {
-					s.FirstRow = row
-				}
-				s.LastRow = row
-				s.Rows++
-			}
+			lastNode.addRow(r.starts[g] + int64(i))
 		}
 	}
-	return sections, nil
+	return tree.sections(), nil
 }
 
 // reportAt returns the report at index i of a status list's values.
@@ -142,6 +119,10 @@ func reportAt(reports *array.Struct, i int) Report {
 func (r *Reader) SectionRanges(ctx context.Context, id string) ([]RowRange, error) {
 	if id == "" {
 		return []RowRange{{0, r.RowCount()}}, nil
+	}
+	id = strings.TrimSuffix(id, "/")
+	if id == "" {
+		return nil, nil
 	}
 	// Matching values sort from id up to, but not including, id+"0", since
 	// '0' follows '/'.
@@ -174,38 +155,39 @@ func (r *Reader) SectionRanges(ctx context.Context, id string) ([]RowRange, erro
 	return ranges, nil
 }
 
+// columnStats returns the column chunk metadata and statistics for leaf in row
+// group g, or nils when unavailable.
+func (r *Reader) columnStats(g, leaf int) (*metadata.ColumnChunkMetaData, metadata.TypedStatistics) {
+	chunk, err := r.pf.MetaData().RowGroup(g).ColumnChunk(leaf)
+	if err != nil {
+		return nil, nil
+	}
+	stats, err := chunk.Statistics()
+	if err != nil {
+		return chunk, nil
+	}
+	return chunk, stats
+}
+
 // groupHasReports reports whether row group g may hold any report. Most
 // row groups of a long log hold none. It compares value and null counts,
 // because the writer omits min and max for nested leaves in some row
 // groups that hold values.
 func (r *Reader) groupHasReports(g int) bool {
-	chunk, err := r.pf.MetaData().RowGroup(g).ColumnChunk(statusIDLeaf)
-	if err != nil {
-		return true
-	}
-	stats, err := chunk.Statistics()
-	if err != nil || stats == nil || !stats.HasNullCount() {
+	chunk, stats := r.columnStats(g, statusIDLeaf)
+	if chunk == nil || stats == nil || !stats.HasNullCount() {
 		return true
 	}
 	return chunk.NumValues() > stats.NullCount()
 }
 
-// leafStats returns the statistics of a leaf column in row group g, or nil
-// when the file has none.
-func (r *Reader) leafStats(g, leaf int) metadata.TypedStatistics {
-	chunk, err := r.pf.MetaData().RowGroup(g).ColumnChunk(leaf)
-	if err != nil {
-		return nil
-	}
-	stats, err := chunk.Statistics()
-	if err != nil {
-		return nil
-	}
-	return stats
+func (r *Reader) groupAllNullSection(g int) bool {
+	_, stats := r.columnStats(g, sectionLeaf)
+	return stats != nil && stats.HasNullCount() && stats.NullCount() == r.starts[g+1]-r.starts[g]
 }
 
 func (r *Reader) groupMayHoldSection(g int, lower, upper string) bool {
-	stats := r.leafStats(g, sectionLeaf)
+	_, stats := r.columnStats(g, sectionLeaf)
 	if stats == nil {
 		return true
 	}

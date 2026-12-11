@@ -575,14 +575,14 @@ func TestOpenJobLog(t *testing.T) {
 func TestLogToolsSection(t *testing.T) {
 	report := func(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
 	lines := []string{
-		"setup",
+		"setup" + report("state=working:app=buildkite-agent"),
 		"~~~ a" + report("state=working:id=hook/a:app=agent"),
 		"a1",
 		"~~~ b" + report("state=working:id=hook/b:progress=50"),
 		"b1",
 		"a2" + report("state=done:id=hook/b"),
 		"a3",
-		"end" + report("state=done:id=hook/a:msg=RmluaXNoZWQ="),
+		"end" + report("state=done:id=hook/a:app=agent:msg=RmluaXNoZWQ="),
 	}
 	var raw strings.Builder
 	for i, line := range lines {
@@ -617,11 +617,17 @@ func TestLogToolsSection(t *testing.T) {
 
 	_, tail, _ := TailLogs()
 	require.Equal(t, []int64{2, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 3, Section: "hook/a"}))))
+	require.Equal(t, []int64{1, 2, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 20, Section: "hook/a"}))))
+	require.Empty(t, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 5, Section: "hook/missing"}))))
 	require.Equal(t, []int64{6, 7}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 2}))))
 
 	_, read, _ := ReadLogs()
 	require.Equal(t, []int64{2, 5}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Seek: 2, Limit: 2, Section: "hook/a"}))))
 	require.Equal(t, []int64{3, 4}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Section: "hook/b"}))))
+	negRes, _, err := read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Seek: -1})
+	require.NoError(t, err)
+	require.True(t, negRes.IsError)
+	require.Contains(t, negRes.Content[0].(*mcp.TextContent).Text, "must not be negative")
 
 	_, search, _ := SearchLogs()
 	var found struct{ Results []TerseSearchResult }
@@ -644,13 +650,52 @@ func TestLogToolsSection(t *testing.T) {
 	// Context stops where hook/b interrupts hook/a.
 	require.Equal(t, []match{{Row: 2, Before: []int64{1}}, {Row: 5, After: []int64{6}}, {Row: 6, Before: []int64{5}}}, got)
 
+	// Reverse + seek_start + invert_match stay scoped to the section.
+	var revFound struct{ Results []TerseSearchResult }
+	require.NoError(t, json.Unmarshal([]byte(call(search(ctx, nil, SearchLogsParams{
+		JobLogsBaseParams: base,
+		Pattern:           `^a\d`,
+		Reverse:           true,
+		SeekStart:         5,
+		Section:           "hook/a",
+	}))), &revFound))
+	require.Len(t, revFound.Results, 2)
+	require.Equal(t, int64(5), revFound.Results[0].Match.RN)
+	require.Equal(t, int64(2), revFound.Results[1].Match.RN)
+
+	var invFound struct{ Results []TerseSearchResult }
+	require.NoError(t, json.Unmarshal([]byte(call(search(ctx, nil, SearchLogsParams{
+		JobLogsBaseParams: base,
+		Pattern:           `^a\d`,
+		InvertMatch:       true,
+		Section:           "hook/a",
+	}))), &invFound))
+	require.Len(t, invFound.Results, 1)
+	require.Equal(t, int64(1), invFound.Results[0].Match.RN)
+
 	_, list, _ := ListLogSections()
 	var sections LogSectionsResponse
 	require.NoError(t, json.Unmarshal([]byte(call(list(ctx, nil, ListLogSectionsParams{JobLogsBaseParams: base}))), &sections))
 	first, last := int64(1), int64(6)
 	bFirst, bLast := int64(3), int64(4)
 	require.Equal(t, []LogSection{
-		{ID: "hook/a", State: "done", Msg: "Finished", StartTS: 1001, EndTS: 1007, FirstRN: &first, LastRN: &last, Rows: 4},
-		{ID: "hook/b", State: "done", StartTS: 1003, EndTS: 1005, FirstRN: &bFirst, LastRN: &bLast, Rows: 2},
+		{ID: "hook/a", State: "done", App: "agent", Msg: "Finished", StartTS: 1001, EndTS: 1007, FirstRN: &first, LastRN: &last, Rows: 4},
+		{ID: "hook/b", State: "done", App: "buildkite-agent", StartTS: 1003, EndTS: 1005, FirstRN: &bFirst, LastRN: &bLast, Rows: 2},
 	}, sections.Sections)
+
+	// Empty/report-free log returns an empty sections array, and reader errors surface as tool errors.
+	emptyCtx := ContextWithDeps(context.Background(), ToolDependencies{BuildkiteLogsClient: &MockBuildkiteLogsClient{
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
+			return newTestJobLog(t, []string{"plain line"}), nil
+		},
+	}})
+	var emptySections LogSectionsResponse
+	require.NoError(t, json.Unmarshal([]byte(call(list(emptyCtx, nil, ListLogSectionsParams{JobLogsBaseParams: base}))), &emptySections))
+	require.Empty(t, emptySections.Sections)
+
+	failCtx := ContextWithDeps(context.Background(), ToolDependencies{BuildkiteLogsClient: &MockBuildkiteLogsClient{}})
+	failRes, _, err := list(failCtx, nil, ListLogSectionsParams{JobLogsBaseParams: base})
+	require.NoError(t, err)
+	require.True(t, failRes.IsError)
+	require.Contains(t, failRes.Content[0].(*mcp.TextContent).Text, "Failed to list sections")
 }
