@@ -1,11 +1,14 @@
 package buildkite
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,6 +182,18 @@ func (failingJobLog) Read(context.Context, int64) iter.Seq2[LogEntry, error] {
 
 func (failingJobLog) Search(context.Context, joblogs.SearchOptions) iter.Seq2[LogMatch, error] {
 	return func(yield func(LogMatch, error) bool) { yield(LogMatch{}, errFailingJobLog) }
+}
+
+func (failingJobLog) Sections(context.Context) ([]joblogs.Section, error) {
+	return nil, errFailingJobLog
+}
+
+func (failingJobLog) SectionRanges(context.Context, string) ([]joblogs.RowRange, error) {
+	return nil, errFailingJobLog
+}
+
+func (failingJobLog) ReadRanges(context.Context, []joblogs.RowRange) iter.Seq2[LogEntry, error] {
+	return func(yield func(LogEntry, error) bool) { yield(LogEntry{}, errFailingJobLog) }
 }
 
 func (failingJobLog) Close() error { return nil }
@@ -553,4 +568,89 @@ func TestOpenJobLog(t *testing.T) {
 		assert.Nil(reader)
 		assert.Contains(err.Error(), "failed to create log reader")
 	})
+}
+
+// TestLogToolsSection checks the section parameter and list_log_sections on
+// a log where hook/b runs inside hook/a, so hook/a covers rows 1-2 and 5-6.
+func TestLogToolsSection(t *testing.T) {
+	report := func(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
+	lines := []string{
+		"setup",
+		"~~~ a" + report("state=working:id=hook/a:app=agent"),
+		"a1",
+		"~~~ b" + report("state=working:id=hook/b:progress=50"),
+		"b1",
+		"a2" + report("state=done:id=hook/b"),
+		"a3",
+		"end" + report("state=done:id=hook/a:msg=RmluaXNoZWQ="),
+	}
+	var raw strings.Builder
+	for i, line := range lines {
+		fmt.Fprintf(&raw, "\x1b_bk;t=%d\a%s\n", 1000+i, line)
+	}
+	var buf bytes.Buffer
+	_, err := joblogs.Write(&buf, joblogs.Parse(strings.NewReader(raw.String()), 0), nil)
+	require.NoError(t, err)
+	reader, err := joblogs.Open(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+
+	ctx := ContextWithDeps(context.Background(), ToolDependencies{BuildkiteLogsClient: &MockBuildkiteLogsClient{
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
+			return testJobLog{Reader: reader}, nil
+		},
+	}})
+	base := JobLogsBaseParams{OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1", JobID: "job"}
+	call := func(result *mcp.CallToolResult, _ any, err error) string {
+		require.NoError(t, err)
+		require.False(t, result.IsError, result.Content[0].(*mcp.TextContent).Text)
+		return result.Content[0].(*mcp.TextContent).Text
+	}
+	entryRows := func(text string) []int64 {
+		var resp struct{ Entries []TerseLogEntry }
+		require.NoError(t, json.Unmarshal([]byte(text), &resp))
+		var rows []int64
+		for _, e := range resp.Entries {
+			rows = append(rows, e.RN)
+		}
+		return rows
+	}
+
+	_, tail, _ := TailLogs()
+	require.Equal(t, []int64{2, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 3, Section: "hook/a"}))))
+	require.Equal(t, []int64{6, 7}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 2}))))
+
+	_, read, _ := ReadLogs()
+	require.Equal(t, []int64{2, 5}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Seek: 2, Limit: 2, Section: "hook/a"}))))
+	require.Equal(t, []int64{3, 4}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Section: "hook/b"}))))
+
+	_, search, _ := SearchLogs()
+	var found struct{ Results []TerseSearchResult }
+	require.NoError(t, json.Unmarshal([]byte(call(search(ctx, nil, SearchLogsParams{JobLogsBaseParams: base, Pattern: `^a\d`, Context: 1, Section: "hook/a"}))), &found))
+	type match struct {
+		Row           int64
+		Before, After []int64
+	}
+	var got []match
+	for _, r := range found.Results {
+		m := match{Row: r.Match.RN}
+		for _, e := range r.BeforeContext {
+			m.Before = append(m.Before, e.RN)
+		}
+		for _, e := range r.AfterContext {
+			m.After = append(m.After, e.RN)
+		}
+		got = append(got, m)
+	}
+	// Context stops where hook/b interrupts hook/a.
+	require.Equal(t, []match{{Row: 2, Before: []int64{1}}, {Row: 5, After: []int64{6}}, {Row: 6, Before: []int64{5}}}, got)
+
+	_, list, _ := ListLogSections()
+	var sections LogSectionsResponse
+	require.NoError(t, json.Unmarshal([]byte(call(list(ctx, nil, ListLogSectionsParams{JobLogsBaseParams: base}))), &sections))
+	first, last := int64(1), int64(6)
+	bFirst, bLast := int64(3), int64(4)
+	require.Equal(t, []LogSection{
+		{ID: "hook/a", State: "done", Msg: "Finished", StartTS: 1001, EndTS: 1007, FirstRN: &first, LastRN: &last, Rows: 4},
+		{ID: "hook/b", State: "done", StartTS: 1003, EndTS: 1005, FirstRN: &bFirst, LastRN: &bLast, Rows: 2},
+	}, sections.Sections)
 }

@@ -124,7 +124,7 @@ func TestBuildkiteServerInstructions(t *testing.T) {
 
 func TestRetryToolsetRegistration(t *testing.T) {
 	inspection := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics"}
-	logs := []string{"search_logs", "tail_logs", "read_logs"}
+	logs := []string{"search_logs", "tail_logs", "read_logs", "list_log_sections"}
 	readTools := append(append([]string{}, inspection...), logs...)
 	for _, tt := range []struct {
 		name     string
@@ -174,12 +174,12 @@ func TestToolsetOverlapWarning(t *testing.T) {
 		header   string
 		removed  []string
 	}{
-		{name: "shared tools excluded", enabled: []string{"retries"}, disabled: []string{"logs"}, removed: []string{"read_logs", "search_logs", "tail_logs"}},
-		{name: "all toolsets", enabled: []string{"all"}, disabled: []string{"logs"}, removed: []string{"read_logs", "search_logs", "tail_logs"}},
-		{name: "read-only", enabled: []string{"logs", "builds"}, disabled: []string{"retries"}, readOnly: true, removed: []string{"get_build", "get_job", "get_job_concurrency", "get_job_diagnostics", "list_builds", "list_jobs", "read_logs", "search_logs", "tail_logs", "wait_for_build"}},
-		{name: "duplicate selections", enabled: []string{"retries", "retries", "logs"}, disabled: []string{"logs", "logs"}, removed: []string{"read_logs", "search_logs", "tail_logs"}},
-		{name: "HTTP override", enabled: []string{"user"}, disabled: []string{"logs"}, header: "retries,logs", removed: []string{"read_logs", "search_logs", "tail_logs"}},
-		{name: "minimum access and disabled logs", enabled: []string{"retries"}, disabled: []string{"logs"}, readOnly: true, minimum: true, removed: []string{"read_logs", "search_logs", "tail_logs"}},
+		{name: "shared tools excluded", enabled: []string{"retries"}, disabled: []string{"logs"}, removed: []string{"list_log_sections", "read_logs", "search_logs", "tail_logs"}},
+		{name: "all toolsets", enabled: []string{"all"}, disabled: []string{"logs"}, removed: []string{"list_log_sections", "read_logs", "search_logs", "tail_logs"}},
+		{name: "read-only", enabled: []string{"logs", "builds"}, disabled: []string{"retries"}, readOnly: true, removed: []string{"get_build", "get_job", "get_job_concurrency", "get_job_diagnostics", "list_builds", "list_jobs", "list_log_sections", "read_logs", "search_logs", "tail_logs", "wait_for_build"}},
+		{name: "duplicate selections", enabled: []string{"retries", "retries", "logs"}, disabled: []string{"logs", "logs"}, removed: []string{"list_log_sections", "read_logs", "search_logs", "tail_logs"}},
+		{name: "HTTP override", enabled: []string{"user"}, disabled: []string{"logs"}, header: "retries,logs", removed: []string{"list_log_sections", "read_logs", "search_logs", "tail_logs"}},
+		{name: "minimum access and disabled logs", enabled: []string{"retries"}, disabled: []string{"logs"}, readOnly: true, minimum: true, removed: []string{"list_log_sections", "read_logs", "search_logs", "tail_logs"}},
 		{name: "harmless overlap", enabled: []string{"retries", "logs"}},
 		{name: "unrelated exclusion", enabled: []string{"retries"}, disabled: []string{"user"}},
 		{name: "own toolset disabled", enabled: []string{"logs", "user"}, disabled: []string{"logs"}},
@@ -229,8 +229,8 @@ func TestMinimumAccessWarning(t *testing.T) {
 		readOnly bool
 		removed  []string
 	}{
-		{name: "extra read and write scopes", enabled: "retries", removed: []string{"read_logs", "retry_failed_jobs", "retry_job", "search_logs", "tail_logs"}},
-		{name: "also read-only", enabled: "retries", readOnly: true, removed: []string{"read_logs", "search_logs", "tail_logs"}},
+		{name: "extra read and write scopes", enabled: "retries", removed: []string{"list_log_sections", "read_logs", "retry_failed_jobs", "retry_job", "search_logs", "tail_logs"}},
+		{name: "also read-only", enabled: "retries", readOnly: true, removed: []string{"list_log_sections", "read_logs", "search_logs", "tail_logs"}},
 		{name: "no conflicting permissions", enabled: "pipelines", readOnly: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

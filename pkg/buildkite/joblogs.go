@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"iter"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,12 @@ type JobLog interface {
 	// Read yields entries in file order, starting at the zero-based startRow.
 	Read(ctx context.Context, startRow int64) iter.Seq2[LogEntry, error]
 	Search(ctx context.Context, opts joblogs.SearchOptions) iter.Seq2[LogMatch, error]
+	// Sections lists the log's program status records.
+	Sections(ctx context.Context) ([]joblogs.Section, error)
+	// SectionRanges returns the rows in a record and the records beneath
+	// it; an empty id covers the whole log.
+	SectionRanges(ctx context.Context, id string) ([]joblogs.RowRange, error)
+	ReadRanges(ctx context.Context, ranges []joblogs.RowRange) iter.Seq2[LogEntry, error]
 	Close() error
 }
 
@@ -61,17 +68,44 @@ type SearchLogsParams struct {
 	Reverse       bool   `json:"reverse,omitempty" jsonschema:"Return matches from the end of the log first"`
 	SeekStart     int    `json:"seek_start,omitempty" jsonschema:"Zero-based starting row; 0 uses the default (log end when reverse)"`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Maximum matches to return; 0 returns all"`
+	Section       string `json:"section,omitempty" jsonschema:"Section id from list_log_sections, such as hook/agent/environment; limits matches to that section and the sections beneath it, and context stops at its edges"`
 }
 
 type TailLogsParams struct {
 	JobLogsBaseParams
-	Tail int `json:"tail,omitempty" jsonschema:"Final log entries to return; defaults to 10"`
+	Tail    int    `json:"tail,omitempty" jsonschema:"Final log entries to return; defaults to 10"`
+	Section string `json:"section,omitempty" jsonschema:"Section id from list_log_sections, such as hook/agent/environment; returns the final entries of that section and the sections beneath it"`
 }
 
 type ReadLogsParams struct {
 	JobLogsBaseParams
-	Seek  int `json:"seek,omitempty" jsonschema:"Zero-based row at which to begin reading"`
-	Limit int `json:"limit,omitempty" jsonschema:"Maximum entries to return; 0 reads all remaining entries"`
+	Seek    int    `json:"seek,omitempty" jsonschema:"Zero-based row at which to begin reading"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum entries to return; 0 reads all remaining entries"`
+	Section string `json:"section,omitempty" jsonschema:"Section id from list_log_sections, such as hook/agent/environment; reads only rows in that section and the sections beneath it, from seek on"`
+}
+
+type ListLogSectionsParams struct {
+	JobLogsBaseParams
+}
+
+// LogSection is a joblogs.Section in the list_log_sections format.
+type LogSection struct {
+	ID       string `json:"id"`
+	State    string `json:"state"`
+	Kind     string `json:"kind,omitempty"`
+	App      string `json:"app,omitempty"`
+	Msg      string `json:"msg,omitempty"`
+	Progress *int32 `json:"progress,omitempty"`
+	StartTS  int64  `json:"start_ts,omitempty"`
+	EndTS    int64  `json:"end_ts,omitempty"`
+	FirstRN  *int64 `json:"first_rn,omitempty"`
+	LastRN   *int64 `json:"last_rn,omitempty"`
+	Rows     int64  `json:"rows"`
+}
+
+type LogSectionsResponse struct {
+	Sections    []LogSection `json:"sections"`
+	QueryTimeMS int64        `json:"query_time_ms"`
 }
 
 // TerseLogEntry, TerseSearchResult, and LogResponse declare their fields in
@@ -202,6 +236,41 @@ func validateSearchPattern(pattern string) error {
 	return nil
 }
 
+// rangesFrom returns the part of ranges at or after row from.
+func rangesFrom(ranges []joblogs.RowRange, from int64) []joblogs.RowRange {
+	var out []joblogs.RowRange
+	for _, r := range ranges {
+		if r.End > from {
+			r.Start = max(r.Start, from)
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// lastRows returns the last n rows of ranges.
+func lastRows(ranges []joblogs.RowRange, n int64) []joblogs.RowRange {
+	for i, r := range slices.Backward(ranges) {
+		size := r.End - r.Start
+		if size >= n {
+			return append([]joblogs.RowRange{{Start: r.End - n, End: r.End}}, ranges[i+1:]...)
+		}
+		n -= size
+	}
+	return ranges
+}
+
+func toLogSection(s joblogs.Section) LogSection {
+	out := LogSection{ID: s.ID, State: s.State, Kind: s.Kind, App: s.App, Msg: s.Msg, StartTS: s.StartTime, EndTS: s.EndTime, Rows: s.Rows}
+	if s.Progress >= 0 {
+		out.Progress = &s.Progress
+	}
+	if s.FirstRow >= 0 {
+		out.FirstRN, out.LastRN = &s.FirstRow, &s.LastRow
+	}
+	return out
+}
+
 func toTerseEntry(entry LogEntry) TerseLogEntry {
 	return TerseLogEntry{C: entry.Content, RN: entry.Row, TS: entry.Timestamp}
 }
@@ -249,6 +318,7 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 				attribute.Bool("invert_match", params.InvertMatch),
 				attribute.Bool("reverse", params.Reverse),
 				attribute.Int("limit", params.Limit),
+				attribute.String("section", params.Section),
 			)
 
 			if err := validateSearchPattern(params.Pattern); err != nil {
@@ -274,6 +344,7 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 				BeforeContext: before,
 				AfterContext:  after,
 				SeekStart:     int64(params.SeekStart),
+				Section:       params.Section,
 			}
 
 			var results []TerseSearchResult
@@ -333,6 +404,7 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 				attribute.String("build_number", params.BuildNumber),
 				attribute.String("job_id", params.JobID),
 				attribute.Int("tail", params.Tail),
+				attribute.String("section", params.Section),
 			)
 
 			deps := DepsFromContext(ctx)
@@ -343,10 +415,13 @@ func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 			defer reader.Close()
 
 			rowCount := reader.RowCount()
-			startRow := max(rowCount-int64(params.Tail), 0)
+			ranges, err := reader.SectionRanges(ctx, params.Section)
+			if err != nil {
+				return utils.NewToolResultError(fmt.Sprintf("Failed to read tail entries: %v", err)), nil, nil
+			}
 
 			var entries []TerseLogEntry
-			for entry, err := range reader.Read(ctx, startRow) {
+			for entry, err := range reader.ReadRanges(ctx, lastRows(ranges, int64(params.Tail))) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Failed to read tail entries: %v", err)), nil, nil
 				}
@@ -393,6 +468,7 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 				attribute.String("job_id", params.JobID),
 				attribute.Int("seek", params.Seek),
 				attribute.Int("limit", params.Limit),
+				attribute.String("section", params.Section),
 			)
 
 			deps := DepsFromContext(ctx)
@@ -402,9 +478,13 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 			}
 			defer reader.Close()
 
-			var entries []TerseLogEntry
+			ranges, err := reader.SectionRanges(ctx, params.Section)
+			if err != nil {
+				return utils.NewToolResultError(fmt.Sprintf("Failed to read entries: %v", err)), nil, nil
+			}
 
-			for entry, err := range reader.Read(ctx, int64(params.Seek)) {
+			var entries []TerseLogEntry
+			for entry, err := range reader.ReadRanges(ctx, rangesFrom(ranges, int64(params.Seek))) {
 				if err != nil {
 					return utils.NewToolResultError(fmt.Sprintf("Failed to read entries: %v", err)), nil, nil
 				}
@@ -429,6 +509,53 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 			)
 
 			return mcpLogResult(span, &response, entries, (*TerseLogEntry).sanitize)
+		},
+		[]string{"read_build_logs"}
+}
+
+// ListLogSections implements the list_log_sections MCP tool
+func ListLogSections() (mcp.Tool, mcp.ToolHandlerFor[ListLogSectionsParams, any], []string) {
+	return mcp.Tool{
+			Name:        "list_log_sections",
+			Description: "List the sections of a job's log that programs marked with program status reports, such as each agent hook, for passing and failing jobs. Each section has an id like hook/agent/environment, its last state (working, done, error, blocked, idle) with optional kind, app, msg, and progress, start and end timestamps, and the first and last row numbers it covers. Pass an id as section to tail_logs, search_logs, or read_logs to look only inside that section. Returns an empty list when the log has no reports.",
+			Annotations: &mcp.ToolAnnotations{
+				Title:        "List Log Sections",
+				ReadOnlyHint: true,
+			},
+		},
+		func(ctx context.Context, request *mcp.CallToolRequest, params ListLogSectionsParams) (*mcp.CallToolResult, any, error) {
+			ctx, span := trace.Start(ctx, "buildkite.ListLogSections")
+			defer span.End()
+
+			startTime := time.Now()
+
+			span.SetAttributes(
+				attribute.String("org_slug", params.OrgSlug),
+				attribute.String("pipeline_slug", params.PipelineSlug),
+				attribute.String("build_number", params.BuildNumber),
+				attribute.String("job_id", params.JobID),
+			)
+
+			deps := DepsFromContext(ctx)
+			reader, err := openJobLog(ctx, deps.BuildkiteLogsClient, params.JobLogsBaseParams)
+			if err != nil {
+				return handleBuildkiteError(err)
+			}
+			defer reader.Close()
+
+			sections, err := reader.Sections(ctx)
+			if err != nil {
+				return utils.NewToolResultError(fmt.Sprintf("Failed to list sections: %v", err)), nil, nil
+			}
+			response := LogSectionsResponse{Sections: make([]LogSection, len(sections))}
+			for i, section := range sections {
+				response.Sections[i] = toLogSection(section)
+			}
+			response.QueryTimeMS = time.Since(startTime).Milliseconds()
+
+			span.SetAttributes(attribute.Int("item_count", len(sections)))
+
+			return mcpTextResult(span, &response)
 		},
 		[]string{"read_build_logs"}
 }
