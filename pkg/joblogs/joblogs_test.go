@@ -291,3 +291,95 @@ func TestRequiredLiterals(t *testing.T) {
 		})
 	}
 }
+
+func report(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
+
+// openSectionLog returns a log with nested records, a sibling whose id
+// extends another's, and a final clear. Row i has timestamp 1000+i.
+func openSectionLog(t *testing.T) *Reader {
+	t.Helper()
+	return openLines(t, []string{
+		"setup",
+		"~~~ a" + report("state=working:id=hook/a:app=agent"),
+		"error in a",
+		"~~~ a step" + report("state=working:id=hook/a/step"),
+		"error in step",
+		"after step" + report("state=done:id=hook/a/step"),
+		"~~~ ab" + report("state=done:id=hook/a") + report("state=blocked:id=hook/ab:kind=auth:progress=40:msg=V2FpdGluZw=="),
+		"error in ab",
+		"teardown" + report("state=clear"),
+	})
+}
+
+func TestSections(t *testing.T) {
+	sections, err := openSectionLog(t).Sections(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []Section{
+		{ID: "hook/a", State: "done", Progress: -1, StartTime: 1001, EndTime: 1006, FirstRow: 1, LastRow: 5, Rows: 5},
+		{ID: "hook/a/step", State: "done", Progress: -1, StartTime: 1003, EndTime: 1005, FirstRow: 3, LastRow: 4, Rows: 2},
+		// Cleared while blocked: it keeps its last state and ends at the clear.
+		{ID: "hook/ab", State: "blocked", Kind: "auth", Msg: "Waiting", Progress: 40, StartTime: 1006, EndTime: 1008, FirstRow: 6, LastRow: 7, Rows: 2},
+	}, sections)
+
+	// A report on the first row is found too.
+	sections, err = openLines(t, []string{"~~~ a" + report("state=working:id=hook/a"), "output"}).Sections(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []Section{{ID: "hook/a", State: "working", Progress: -1, StartTime: 1000, FirstRow: 0, LastRow: 1, Rows: 2}}, sections)
+}
+
+func TestSectionRanges(t *testing.T) {
+	r := openSectionLog(t)
+	ranges := func(id string) []RowRange {
+		got, err := r.SectionRanges(t.Context(), id)
+		require.NoError(t, err)
+		return got
+	}
+	require.Equal(t, []RowRange{{1, 6}}, ranges("hook/a"), "includes records beneath, not hook/ab")
+	require.Equal(t, []RowRange{{3, 5}}, ranges("hook/a/step"))
+	require.Equal(t, []RowRange{{1, 8}}, ranges("hook"))
+	require.Empty(t, ranges("hook/b"))
+	require.Equal(t, []RowRange{{0, 9}}, ranges(""))
+}
+
+func TestSectionRangesAcrossRowGroups(t *testing.T) {
+	lines := make([]string, rowGroupRows*4)
+	for i := range lines {
+		lines[i] = "x"
+	}
+	// hook/a opens near the end of group 0, the whole of group 1 is in a
+	// record beneath it, and it closes in group 2, where a sibling opens
+	// that runs to the end of group 3, which has no reports.
+	lines[rowGroupRows-2] += report("state=working:id=hook/a")
+	lines[rowGroupRows+1] += report("state=working:id=hook/a/step")
+	lines[2*rowGroupRows+2] += report("state=done:id=hook/a/step") + report("state=done:id=hook/a") + report("state=working:id=hook/ab")
+	r := openLines(t, lines)
+
+	got, err := r.SectionRanges(t.Context(), "hook/a")
+	require.NoError(t, err)
+	require.Equal(t, []RowRange{{rowGroupRows - 2, 2*rowGroupRows + 2}}, got)
+
+	got, err = r.SectionRanges(t.Context(), "hook/ab")
+	require.NoError(t, err)
+	require.Equal(t, []RowRange{{2*rowGroupRows + 2, 4 * rowGroupRows}}, got)
+
+	sections, err := r.Sections(t.Context())
+	require.NoError(t, err)
+	opened, stepOpened, closed := int64(rowGroupRows-2), int64(rowGroupRows+1), int64(2*rowGroupRows+2)
+	require.Equal(t, []Section{
+		{ID: "hook/a", State: "done", Progress: -1, StartTime: 1000 + opened, EndTime: 1000 + closed, FirstRow: opened, LastRow: closed - 1, Rows: closed - opened},
+		{ID: "hook/a/step", State: "done", Progress: -1, StartTime: 1000 + stepOpened, EndTime: 1000 + closed, FirstRow: stepOpened, LastRow: closed - 1, Rows: closed - stepOpened},
+		{ID: "hook/ab", State: "working", Progress: -1, StartTime: 1000 + closed, FirstRow: closed, LastRow: 4*rowGroupRows - 1, Rows: 4*rowGroupRows - closed},
+	}, sections)
+}
+
+func TestSearchInSection(t *testing.T) {
+	r := openSectionLog(t)
+	// Context stops at the section's edges.
+	require.Equal(t, []found{
+		{Row: 2, Before: []int64{1}, After: []int64{3, 4}},
+		{Row: 4, Before: []int64{2, 3}, After: []int64{5}},
+	}, search(t, r, SearchOptions{Pattern: "error", Section: "hook/a", BeforeContext: 2, AfterContext: 2}))
+	require.Equal(t, []found{{Row: 7, Before: []int64{6}}}, search(t, r, SearchOptions{Pattern: "error", Section: "hook/ab", BeforeContext: 2, AfterContext: 2}))
+	require.Equal(t, []found{{Row: 4}, {Row: 2}}, search(t, r, SearchOptions{Pattern: "error", Section: "hook/a", Reverse: true}))
+	require.Empty(t, search(t, r, SearchOptions{Pattern: "error", Section: "hook/b"}))
+}

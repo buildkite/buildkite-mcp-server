@@ -29,6 +29,10 @@ type SearchOptions struct {
 	// end, reverse searches go back to row 0. In a reverse search, 0 means
 	// the last row.
 	SeekStart int64
+	// Section limits matches to rows in that program status record or the
+	// records beneath it, as if they were the whole log: context stops at
+	// rows outside it.
+	Section string
 }
 
 // Search yields the rows whose content matches opts.Pattern, with their
@@ -61,8 +65,22 @@ func (r *Reader) Search(ctx context.Context, opts SearchOptions) iter.Seq2[Match
 			return
 		}
 
+		var ranges []RowRange
+		if opts.Section != "" {
+			if ranges, err = r.SectionRanges(ctx, opts.Section); err != nil {
+				yield(Match{}, err)
+				return
+			}
+			if len(ranges) == 0 {
+				return
+			}
+		}
+
 		groups := r.newGroupCache(ctx)
 		for index := r.groupOf(first); index >= 0 && index < len(r.starts)-1; index += int(step) {
+			if opts.Section != "" && !overlaps(ranges, r.starts[index], r.starts[index+1]) {
+				continue
+			}
 			g, err := groups.group(index)
 			if err != nil {
 				yield(Match{}, err)
@@ -77,10 +95,17 @@ func (r *Reader) Search(ctx context.Context, opts SearchOptions) iter.Seq2[Match
 				if (step > 0 && (row < first || row > last)) || (step < 0 && (row > first || row < last)) {
 					continue
 				}
+				bounds := RowRange{0, total}
+				if opts.Section != "" {
+					var ok bool
+					if bounds, ok = rangeOf(ranges, row); !ok {
+						continue
+					}
+				}
 				if re.MatchString(g.content.Value(i)) == opts.InvertMatch {
 					continue
 				}
-				match, err := groups.match(g.entry(row), opts.BeforeContext, opts.AfterContext)
+				match, err := groups.match(g.entry(row), bounds, opts.BeforeContext, opts.AfterContext)
 				if !yield(match, err) || err != nil {
 					return
 				}
@@ -89,14 +114,14 @@ func (r *Reader) Search(ctx context.Context, opts SearchOptions) iter.Seq2[Match
 	}
 }
 
-// match returns entry with its context rows.
-func (c *groupCache) match(entry Entry, before, after int) (Match, error) {
+// match returns entry with its context rows, which stay within bounds.
+func (c *groupCache) match(entry Entry, bounds RowRange, before, after int) (Match, error) {
 	m := Match{Match: entry}
 	var err error
-	if m.BeforeContext, err = c.entries(max(entry.Row-int64(before), 0), entry.Row); err != nil {
+	if m.BeforeContext, err = c.entries(max(entry.Row-int64(before), bounds.Start), entry.Row); err != nil {
 		return Match{}, err
 	}
-	if m.AfterContext, err = c.entries(entry.Row+1, min(entry.Row+1+int64(after), c.reader.RowCount())); err != nil {
+	if m.AfterContext, err = c.entries(entry.Row+1, min(entry.Row+1+int64(after), bounds.End)); err != nil {
 		return Match{}, err
 	}
 	return m, nil
