@@ -62,16 +62,57 @@ func search(t *testing.T, r *Reader, opts SearchOptions) []found {
 func TestParse(t *testing.T) {
 	raw := "\x1b_bk;t=1700000000123\a\x1b[31mERROR\x1b[0m: boom  \r\n" +
 		"no timestamp\n" +
-		"\x1b_bk;t=17\aprogress 1\x1b_bk;t=18\aprogress 2\n" +
+		// Output written in chunks has a timestamp before each chunk.
+		"\x1b_bk;t=17\aprogress 1\x1b_bk;t=18\a, 2\n" +
 		"\x1b_bk;t=bad\atext\n" +
 		"last line without newline"
 
 	require.Equal(t, []Entry{
 		{Row: 0, Timestamp: 1700000000123, Content: "ERROR: boom"},
 		{Row: 1, Content: "no timestamp"},
-		{Row: 2, Timestamp: 17, Content: "progress 1"},
+		{Row: 2, Timestamp: 17, Content: "progress 1, 2"},
 		{Row: 3, Content: "text"},
 		{Row: 4, Content: "last line without newline"},
+	}, parseAll(t, raw, DefaultMaxLineBytes))
+}
+
+func TestParseProgramStatus(t *testing.T) {
+	report := func(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
+	raw := "\x1b_bk;t=1\abefore any hook\n" +
+		// A hook header opens a record; reports end with ST or BEL.
+		"\x1b_bk;t=2\a~~~ Running hook a" + report("state=working:id=hook/a:app=agent:msg=UnVubmluZw==") + "\n" +
+		"\x1b_bk;t=3\aoutput of a\n" +
+		// A line with only reports joins the next line with text.
+		"\x1b_bk;t=4\a" + report("state=working:id=hook/a/step") + "\n" +
+		"\x1b_bk;t=5\astep output\n" +
+		// A report in a later chunk of the line is kept.
+		"\x1b_bk;t=6\astep \x1b_bk;t=7\adone" + report("state=done:id=hook/a/step") + "\n" +
+		"\x1b_bk;t=8\aback in a\n" +
+		// Malformed reports are removed and dropped: unknown state, bad id,
+		// msg that does not decode, and a control character in msg.
+		"\x1b_bk;t=9\aignored" + report("state=bogus:id=hook/a") + report("state=done:id=a//b") +
+		report("state=done:id=hook/a:msg=A") + report("state=done:id=hook/a:msg=AQ==") + "\n" +
+		"\x1b_bk;t=10\a~~~ Running hook b" + report("state=done:id=hook/a") + "\x1b]7501;state=blocked:kind=auth:progress=40:id=hook/b\a\n" +
+		"\x1b_bk;t=11\aoutput of b\n" +
+		// Reports on the last line join the previous entry.
+		"\x1b_bk;t=12\a" + report("state=clear") + "\n"
+
+	working := Report{ID: "hook/a", State: "working", App: "agent", Msg: "Running", Progress: -1, Timestamp: 2}
+	step := Report{ID: "hook/a/step", State: "working", Progress: -1, Timestamp: 4}
+	stepDone := Report{ID: "hook/a/step", State: "done", Progress: -1, Timestamp: 7}
+	done := Report{ID: "hook/a", State: "done", Progress: -1, Timestamp: 10}
+	blocked := Report{ID: "hook/b", State: "blocked", Kind: "auth", Progress: 40, Timestamp: 10}
+	clear := Report{State: "clear", Progress: -1, Timestamp: 12}
+	require.Equal(t, []Entry{
+		{Row: 0, Timestamp: 1, Content: "before any hook"},
+		{Row: 1, Timestamp: 2, Content: "~~~ Running hook a", Section: "hook/a", Reports: []Report{working}},
+		{Row: 2, Timestamp: 3, Content: "output of a", Section: "hook/a"},
+		{Row: 3, Timestamp: 5, Content: "step output", Section: "hook/a/step", Reports: []Report{step}},
+		{Row: 4, Timestamp: 6, Content: "step done", Section: "hook/a", Reports: []Report{stepDone}},
+		{Row: 5, Timestamp: 8, Content: "back in a", Section: "hook/a"},
+		{Row: 6, Timestamp: 9, Content: "ignored", Section: "hook/a"},
+		{Row: 7, Timestamp: 10, Content: "~~~ Running hook b", Section: "hook/b", Reports: []Report{done, blocked}},
+		{Row: 8, Timestamp: 11, Content: "output of b", Section: "hook/b", Reports: []Report{clear}},
 	}, parseAll(t, raw, DefaultMaxLineBytes))
 }
 

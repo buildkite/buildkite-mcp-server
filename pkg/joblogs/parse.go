@@ -26,26 +26,54 @@ var oscStart = []byte("\x1b_bk;t=")
 // codes and surrounding whitespace removed. Lines longer than maxLineBytes
 // are truncated and end in "... [truncated]". Non-positive maxLineBytes uses
 // DefaultMaxLineBytes.
+//
+// Program status reports (OSC 7501) are removed from the text and returned
+// in Entry.Reports. A line that holds only reports yields no entry: its
+// reports move to the next entry, or to the previous one at the end of the
+// log. Entry.Section is the innermost record open after the entry's reports.
 func Parse(r io.Reader, maxLineBytes int) iter.Seq2[Entry, error] {
 	if maxLineBytes <= 0 {
 		maxLineBytes = DefaultMaxLineBytes
 	}
 	return func(yield func(Entry, error) bool) {
 		br := bufio.NewReaderSize(r, 64*1024)
-		for row := int64(0); ; row++ {
+		var (
+			tracker sectionTracker
+			pending []Report
+			prev    *Entry
+			row     int64
+		)
+		for lineNumber := 1; ; lineNumber++ {
 			line, err := readLine(br, maxLineBytes)
 			if errors.Is(err, io.EOF) {
-				return
+				break
 			}
 			if err != nil {
-				yield(Entry{}, fmt.Errorf("read log line %d: %w", row+1, err))
+				yield(Entry{}, fmt.Errorf("read log line %d: %w", lineNumber, err))
 				return
 			}
-			entry := parseLine(line)
+			entry, reports := parseLine(line)
+			if entry.Content == "" && len(reports) > 0 {
+				pending = append(pending, reports...)
+				continue
+			}
+			pending = append(pending, reports...)
+			entry.Reports, pending = pending, nil
+			for _, report := range entry.Reports {
+				tracker.apply(report)
+			}
 			entry.Row = row
-			if !yield(entry, nil) {
+			entry.Section = tracker.section()
+			row++
+			// Hold each entry back one line, so trailing reports can join it.
+			if prev != nil && !yield(*prev, nil) {
 				return
 			}
+			prev = &entry
+		}
+		if prev != nil {
+			prev.Reports = append(prev.Reports, pending...)
+			yield(*prev, nil)
 		}
 	}
 }
@@ -93,28 +121,42 @@ func readLine(br *bufio.Reader, maxBytes int) ([]byte, error) {
 	return line, nil
 }
 
-func parseLine(line []byte) Entry {
-	if !bytes.HasPrefix(line, oscStart) {
-		return Entry{Content: cleanContent(line)}
-	}
-	rest := line[len(oscStart):]
-	before, after, ok := bytes.Cut(rest, []byte{'\a'})
-	if !ok {
-		return Entry{Content: cleanContent(line)}
-	}
-
-	content := after
-	// A line can hold several timestamped segments, such as progress
-	// output; like the agent's log viewer, keep the first.
-	if next := bytes.Index(content, oscStart); next != -1 {
-		content = content[:next]
+// parseLine returns a line's first timestamp, its text from every
+// timestamped piece, and the reports it holds. Output written in several
+// chunks has a timestamp before each chunk.
+func parseLine(line []byte) (Entry, []Report) {
+	if !bytes.Contains(line, oscStart) {
+		rest, reports := extractReports(line, 0)
+		return Entry{Content: cleanContent(rest)}, reports
 	}
 
-	timestamp, err := strconv.ParseInt(string(before), 10, 64)
-	if err != nil {
-		timestamp = 0
+	var (
+		entry   Entry
+		text    []byte
+		reports []Report
+		seen    bool
+	)
+	for i, piece := range bytes.Split(line, oscStart) {
+		var timestamp int64
+		if i > 0 {
+			before, after, ok := bytes.Cut(piece, []byte{'\a'})
+			if !ok {
+				// Unterminated: put the marker back for stripANSI to remove.
+				text = append(text, oscStart...)
+			} else {
+				piece = after
+				timestamp, _ = strconv.ParseInt(string(before), 10, 64)
+				if !seen {
+					entry.Timestamp, seen = timestamp, true
+				}
+			}
+		}
+		rest, found := extractReports(piece, timestamp)
+		text = append(text, rest...)
+		reports = append(reports, found...)
 	}
-	return Entry{Timestamp: timestamp, Content: cleanContent(content)}
+	entry.Content = cleanContent(text)
+	return entry, reports
 }
 
 func cleanContent(b []byte) string {

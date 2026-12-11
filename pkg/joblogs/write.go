@@ -19,6 +19,11 @@ type Entry struct {
 	Row       int64  // zero-based position in the log
 	Timestamp int64  // Unix milliseconds; 0 when the line has no timestamp
 	Content   string // text with ANSI codes and surrounding whitespace removed
+	// Section is the id of the innermost program status record open at
+	// this line, or "" when none is open.
+	Section string
+	// Reports are the program status reports this line carried, in order.
+	Reports []Report
 }
 
 // Match is a search match with the lines around it, in file order.
@@ -32,7 +37,7 @@ type Match struct {
 // the schema or the content of the columns changes.
 const (
 	VersionKey = "joblogs.version"
-	Version    = "1"
+	Version    = "2"
 )
 
 // rowGroupRows sets how many rows a reader decodes to reach any one row.

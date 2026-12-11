@@ -218,7 +218,7 @@ func TestBlobStore(t *testing.T) {
 	require.Equal(t, []string{"from the bucket"}, readContents(t, c, time.Second, false))
 	require.Equal(t, int32(1), api.downloads.Load())
 
-	exists, err := store.Bucket.Exists(t.Context(), "v1/org/pipeline/42/job-1.parquet")
+	exists, err := store.Bucket.Exists(t.Context(), "v"+Version+"/org/pipeline/42/job-1.parquet")
 	require.NoError(t, err)
 	require.True(t, exists)
 
@@ -228,7 +228,7 @@ func TestBlobStore(t *testing.T) {
 
 func TestCacheRebuildsDamagedEntry(t *testing.T) {
 	store := DirStore(t.TempDir())
-	require.NoError(t, store.Put(t.Context(), "v1/org/pipeline/42/job-1.parquet", strings.NewReader("not parquet")))
+	require.NoError(t, store.Put(t.Context(), "v"+Version+"/org/pipeline/42/job-1.parquet", strings.NewReader("not parquet")))
 
 	api := &fakeAPI{state: "passed", log: "rebuilt\n"}
 	c := NewCache(store, api, CacheOptions{})
