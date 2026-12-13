@@ -510,3 +510,176 @@ func TestSectionsParentReportedAfterChildAndNoReports(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, noReportSections)
 }
+
+func sectionsByID(t *testing.T, r *Reader) map[string]Section {
+	t.Helper()
+	sections, err := r.Sections(t.Context())
+	require.NoError(t, err)
+	byID := map[string]Section{}
+	for _, s := range sections {
+		byID[s.ID] = s
+	}
+	return byID
+}
+
+func sectionRanges(t *testing.T, r *Reader, id string) []RowRange {
+	t.Helper()
+	got, err := r.SectionRanges(t.Context(), id)
+	require.NoError(t, err)
+	return got
+}
+
+// TestSectionsNestByContainment replays the report order of agent 4.19.0,
+// which opens checkout and command around the hooks that run inside them.
+func TestSectionsNestByContainment(t *testing.T) {
+	w := func(id string) string { return report("state=working:id=" + id) }
+	d := func(id string) string { return report("state=done:id=" + id) }
+	r := openLines(t, []string{
+		0:  "~~~ Running plugin ecr environment hook" + w("hook/plugin/ecr/environment"),
+		1:  "~~~ Running agent pre-checkout hook" + d("hook/plugin/ecr/environment") + w("checkout") + w("hook/agent/pre-checkout"),
+		2:  "~~~ Running plugin dc pre-checkout hook" + d("hook/agent/pre-checkout") + w("hook/plugin/dc/pre-checkout"),
+		3:  "~~~ Preparing working directory" + d("hook/plugin/dc/pre-checkout"),
+		4:  "git output",
+		5:  "~~~ Running repository post-checkout hook" + w("hook/repository/post-checkout"),
+		6:  "hook output",
+		7:  "~~~ Running agent pre-command hook" + d("hook/repository/post-checkout") + d("checkout") + w("hook/agent/pre-command"),
+		8:  "~~~ Running plugin cache pre-command hook" + d("hook/agent/pre-command") + w("hook/plugin/cache/pre-command"),
+		9:  "~~~ Running plugin dc command hook" + d("hook/plugin/cache/pre-command") + w("command") + w("hook/plugin/dc/command"),
+		10: "docker output",
+		11: "docker output 2",
+		12: "~~~ Running plugin cache post-command hook" + d("hook/plugin/dc/command") + d("command") + w("hook/plugin/cache/post-command"),
+		13: "~~~ Uploading artifacts" + d("hook/plugin/cache/post-command") + w("artifacts"),
+		14: "upload" + report("state=working:progress=0:app=buildkite-agent"),
+		15: "upload done" + report("state=working:progress=100"),
+		16: "~~~ Running plugin dc pre-exit hook" + report("state=done") + d("artifacts") + w("hook/plugin/dc/pre-exit"),
+		17: "exit output",
+		18: "end" + d("hook/plugin/dc/pre-exit") + report("state=clear:id=checkout") + report("state=clear:id=command") + report("state=clear:id=artifacts"),
+	})
+	byID := sectionsByID(t, r)
+	require.NotContains(t, byID, "")
+
+	// checkout covers every row from the first hook to just before B (row 7).
+	checkout := byID["checkout"]
+	require.Equal(t, int64(1), checkout.FirstRow)
+	require.Equal(t, int64(6), checkout.LastRow)
+	require.Equal(t, int64(6), checkout.Rows)
+	require.Equal(t, int64(1001), checkout.StartTime)
+	require.Equal(t, int64(1007), checkout.EndTime)
+	require.Equal(t, []RowRange{{1, 7}}, sectionRanges(t, r, "checkout"))
+
+	// command has no rows of its own but spans its command hook.
+	command := byID["command"]
+	require.Equal(t, int64(9), command.FirstRow)
+	require.Equal(t, int64(11), command.LastRow)
+	require.Equal(t, int64(3), command.Rows)
+	require.Equal(t, int64(1012), command.EndTime)
+	require.Equal(t, []RowRange{{9, 12}}, sectionRanges(t, r, "command"))
+
+	artifacts := byID["artifacts"]
+	require.Equal(t, int64(13), artifacts.FirstRow)
+	require.Equal(t, int64(15), artifacts.LastRow)
+	require.Equal(t, int64(3), artifacts.Rows)
+	require.Equal(t, int64(1016), artifacts.EndTime)
+	require.Equal(t, []RowRange{{13, 16}}, sectionRanges(t, r, "artifacts"))
+
+	// Hooks keep their own bounds; hooks outside checkout and command are not absorbed.
+	for id, rows := range map[string][2]int64{
+		"hook/plugin/ecr/environment":    {0, 0},
+		"hook/agent/pre-checkout":        {1, 1},
+		"hook/plugin/dc/pre-checkout":    {2, 2},
+		"hook/repository/post-checkout":  {5, 6},
+		"hook/agent/pre-command":         {7, 7},
+		"hook/plugin/cache/pre-command":  {8, 8},
+		"hook/plugin/dc/command":         {9, 11},
+		"hook/plugin/cache/post-command": {12, 12},
+		"hook/plugin/dc/pre-exit":        {16, 17},
+	} {
+		require.Contains(t, byID, id)
+		require.Equal(t, [2]int64{byID[id].FirstRow, byID[id].LastRow}, rows, id)
+	}
+	require.Equal(t, []RowRange{{9, 12}}, sectionRanges(t, r, "hook/plugin/dc/command"))
+}
+
+func TestSectionsNestHookAfterRepositoryHook(t *testing.T) {
+	w := func(id string) string { return report("state=working:id=" + id) }
+	d := func(id string) string { return report("state=done:id=" + id) }
+	r := openLines(t, []string{
+		"~~~ pre-checkout" + w("checkout") + w("hook/agent/pre-checkout"),
+		"~~~ git" + d("hook/agent/pre-checkout"),
+		"git output",
+		"~~~ repository post-checkout" + w("hook/repository/post-checkout"),
+		"~~~ agent post-checkout" + d("hook/repository/post-checkout") + w("hook/agent/post-checkout"),
+		"hook output",
+		"~~~ pre-command" + d("hook/agent/post-checkout") + d("checkout") + w("hook/agent/pre-command"),
+		"out" + d("hook/agent/pre-command"),
+	})
+	byID := sectionsByID(t, r)
+	checkout := byID["checkout"]
+	require.Equal(t, int64(0), checkout.FirstRow)
+	require.Equal(t, int64(5), checkout.LastRow)
+	require.Equal(t, int64(6), checkout.Rows)
+	require.Equal(t, int64(1006), checkout.EndTime)
+	require.Equal(t, int64(4), byID["hook/agent/post-checkout"].FirstRow)
+	require.Equal(t, int64(5), byID["hook/agent/post-checkout"].LastRow)
+	require.Equal(t, []RowRange{{0, 6}}, sectionRanges(t, r, "checkout"))
+	require.Equal(t, []RowRange{{6, 7}}, sectionRanges(t, r, "hook/agent/pre-command"))
+}
+
+func TestSectionsParallelRecordsDoNotNest(t *testing.T) {
+	r := openLines(t, []string{
+		"a0" + report("state=working:id=hook/a"),
+		"a1",
+		"b0" + report("state=working:id=hook/b"),
+		"b1",
+		"b2" + report("state=done:id=hook/a"),
+		"end" + report("state=done:id=hook/b"),
+	})
+	byID := sectionsByID(t, r)
+	require.Equal(t, [3]int64{0, 1, 2}, [3]int64{byID["hook/a"].FirstRow, byID["hook/a"].LastRow, byID["hook/a"].Rows})
+	require.Equal(t, [3]int64{2, 4, 3}, [3]int64{byID["hook/b"].FirstRow, byID["hook/b"].LastRow, byID["hook/b"].Rows})
+	require.Equal(t, []RowRange{{0, 2}}, sectionRanges(t, r, "hook/a"))
+	require.Equal(t, []RowRange{{2, 5}}, sectionRanges(t, r, "hook/b"))
+}
+
+func TestSectionsNestInsideStillOpenRecord(t *testing.T) {
+	r := openLines(t, []string{
+		"~~~ command" + report("state=working:id=command"),
+		"output",
+		"~~~ hook" + report("state=working:id=hook/plugin/x/command"),
+		"hook output",
+	})
+	sections, err := r.Sections(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []Section{
+		{ID: "command", State: "working", Progress: -1, StartTime: 1000, FirstRow: 0, LastRow: 3, Rows: 4},
+		{ID: "hook/plugin/x/command", State: "working", Progress: -1, StartTime: 1002, FirstRow: 2, LastRow: 3, Rows: 2},
+	}, sections)
+	require.Equal(t, []RowRange{{0, 4}}, sectionRanges(t, r, "command"))
+	require.Equal(t, []RowRange{{2, 4}}, sectionRanges(t, r, "hook/plugin/x/command"))
+}
+
+func TestSectionRangesContainmentAcrossRowGroups(t *testing.T) {
+	lines := make([]string, rowGroupRows*4)
+	for i := range lines {
+		lines[i] = "x"
+	}
+	// outer opens in group 0 and closes in group 3; inner runs inside it in
+	// groups 1 and 2, so outer also holds its rows, and a later record that
+	// starts as outer ends is not part of it.
+	opened, innerOpened := rowGroupRows-2, rowGroupRows+1
+	innerClosed, closed := 2*rowGroupRows+2, 3*rowGroupRows+1
+	lines[opened] += report("state=working:id=outer")
+	lines[innerOpened] += report("state=working:id=hook/inner")
+	lines[innerClosed] += report("state=done:id=hook/inner")
+	lines[closed] += report("state=done:id=outer") + report("state=working:id=later")
+	r := openLines(t, lines)
+
+	require.Equal(t, []RowRange{{int64(opened), int64(closed)}}, sectionRanges(t, r, "outer"))
+	require.Equal(t, []RowRange{{int64(innerOpened), int64(innerClosed)}}, sectionRanges(t, r, "hook/inner"))
+	require.Equal(t, []RowRange{{int64(closed), int64(len(lines))}}, sectionRanges(t, r, "later"))
+
+	outer := sectionsByID(t, r)["outer"]
+	require.Equal(t, int64(opened), outer.FirstRow)
+	require.Equal(t, int64(closed-1), outer.LastRow)
+	require.Equal(t, int64(closed-opened), outer.Rows)
+}

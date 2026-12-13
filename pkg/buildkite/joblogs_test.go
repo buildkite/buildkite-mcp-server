@@ -571,7 +571,7 @@ func TestOpenJobLog(t *testing.T) {
 }
 
 // TestLogToolsSection checks the section parameter and list_log_sections on
-// a log where hook/b runs inside hook/a, so hook/a covers rows 1-2 and 5-6.
+// a log where hook/b runs inside hook/a, so hook/a covers rows 1-6.
 func TestLogToolsSection(t *testing.T) {
 	report := func(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
 	lines := []string{
@@ -616,13 +616,13 @@ func TestLogToolsSection(t *testing.T) {
 	}
 
 	_, tail, _ := TailLogs()
-	require.Equal(t, []int64{2, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 3, Section: "hook/a"}))))
-	require.Equal(t, []int64{1, 2, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 20, Section: "hook/a"}))))
+	require.Equal(t, []int64{4, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 3, Section: "hook/a"}))))
+	require.Equal(t, []int64{1, 2, 3, 4, 5, 6}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 20, Section: "hook/a"}))))
 	require.Empty(t, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 5, Section: "hook/missing"}))))
 	require.Equal(t, []int64{6, 7}, entryRows(call(tail(ctx, nil, TailLogsParams{JobLogsBaseParams: base, Tail: 2}))))
 
 	_, read, _ := ReadLogs()
-	require.Equal(t, []int64{2, 5}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Seek: 2, Limit: 2, Section: "hook/a"}))))
+	require.Equal(t, []int64{2, 3}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Seek: 2, Limit: 2, Section: "hook/a"}))))
 	require.Equal(t, []int64{3, 4}, entryRows(call(read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Section: "hook/b"}))))
 	negRes, _, err := read(ctx, nil, ReadLogsParams{JobLogsBaseParams: base, Seek: -1})
 	require.NoError(t, err)
@@ -647,8 +647,8 @@ func TestLogToolsSection(t *testing.T) {
 		}
 		got = append(got, m)
 	}
-	// Context stops where hook/b interrupts hook/a.
-	require.Equal(t, []match{{Row: 2, Before: []int64{1}}, {Row: 5, After: []int64{6}}, {Row: 6, Before: []int64{5}}}, got)
+	// hook/b runs inside hook/a, so context crosses it.
+	require.Equal(t, []match{{Row: 2, Before: []int64{1}, After: []int64{3}}, {Row: 5, Before: []int64{4}, After: []int64{6}}, {Row: 6, Before: []int64{5}}}, got)
 
 	// Reverse + seek_start + invert_match stay scoped to the section.
 	var revFound struct{ Results []TerseSearchResult }
@@ -670,8 +670,8 @@ func TestLogToolsSection(t *testing.T) {
 		InvertMatch:       true,
 		Section:           "hook/a",
 	}))), &invFound))
-	require.Len(t, invFound.Results, 1)
-	require.Equal(t, int64(1), invFound.Results[0].Match.RN)
+	require.Len(t, invFound.Results, 3)
+	require.Equal(t, []int64{1, 3, 4}, []int64{invFound.Results[0].Match.RN, invFound.Results[1].Match.RN, invFound.Results[2].Match.RN})
 
 	_, list, _ := ListLogSections()
 	var sections LogSectionsResponse
@@ -679,7 +679,7 @@ func TestLogToolsSection(t *testing.T) {
 	first, last := int64(1), int64(6)
 	bFirst, bLast := int64(3), int64(4)
 	require.Equal(t, []LogSection{
-		{ID: "hook/a", State: "done", App: "agent", Msg: "Finished", StartTS: 1001, EndTS: 1007, FirstRN: &first, LastRN: &last, Rows: 4},
+		{ID: "hook/a", State: "done", App: "agent", Msg: "Finished", StartTS: 1001, EndTS: 1007, FirstRN: &first, LastRN: &last, Rows: 6},
 		{ID: "hook/b", State: "done", App: "buildkite-agent", StartTS: 1003, EndTS: 1005, FirstRN: &bFirst, LastRN: &bLast, Rows: 2},
 	}, sections.Sections)
 

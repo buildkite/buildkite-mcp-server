@@ -33,8 +33,8 @@ type JobLog interface {
 	Search(ctx context.Context, opts joblogs.SearchOptions) iter.Seq2[LogMatch, error]
 	// Sections lists the log's program status records.
 	Sections(ctx context.Context) ([]joblogs.Section, error)
-	// SectionRanges returns the rows in a record and the records beneath
-	// it; an empty id covers the whole log.
+	// SectionRanges returns the rows in a record, the records beneath it, and
+	// the records that ran inside it; an empty id covers the whole log.
 	SectionRanges(ctx context.Context, id string) ([]joblogs.RowRange, error)
 	ReadRanges(ctx context.Context, ranges []joblogs.RowRange) iter.Seq2[LogEntry, error]
 	Close() error
@@ -521,7 +521,7 @@ func ReadLogs() (mcp.Tool, mcp.ToolHandlerFor[ReadLogsParams, any], []string) {
 func ListLogSections() (mcp.Tool, mcp.ToolHandlerFor[ListLogSectionsParams, any], []string) {
 	return mcp.Tool{
 			Name:        "list_log_sections",
-			Description: "List the sections of a job's log that programs marked with program status reports, such as each agent hook, for passing and failing jobs. Each section has an id like hook/agent/environment, its last state (working, done, error, blocked, idle) with optional kind, app, msg, and progress, start and end timestamps, and the first and last row numbers it covers. Pass an id as section to tail_logs, search_logs, or read_logs to look only inside that section. Returns an empty list when the log has no reports.",
+			Description: "List the sections of a job's log that programs marked with program status reports, such as each agent hook, for passing and failing jobs. Each section has an id like hook/agent/environment, its last state (working, done, error, blocked, idle) with optional kind, app, msg, and progress, start and end timestamps, and the first and last row numbers it covers. A section also covers sections that ran inside it (opened and closed while it was open). Pass an id as section to tail_logs, search_logs, or read_logs to look only inside that section. Returns an empty list when the log has no reports.",
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "List Log Sections",
 				ReadOnlyHint: true,

@@ -11,7 +11,8 @@ import (
 )
 
 // Section is a program status record: its last report, and the rows that
-// belong to it or to records beneath it.
+// belong to it, to records beneath it, or to records that ran inside it
+// (opened and closed while it was open).
 type Section struct {
 	ID       string
 	State    string // the last state other than clear
@@ -36,9 +37,20 @@ type RowRange struct {
 
 // Sections returns every named program status record that covers at least one
 // log row, in the order they first reported. It builds the OSC 7501 record
-// tree, inherits app from ancestors, rolls up descendant row bounds, and
-// prunes unreported intermediate nodes, the root record, and zero-row records.
+// tree, nests records that ran inside another, inherits app from ancestors,
+// rolls up descendant and contained row bounds, and prunes unreported
+// intermediate nodes, the root record, and zero-row records.
 func (r *Reader) Sections(ctx context.Context) ([]Section, error) {
+	tree, err := r.buildTree(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tree.sections(), nil
+}
+
+// buildTree replays every report and row into a status tree with containment
+// links resolved.
+func (r *Reader) buildTree(ctx context.Context) (*statusTree, error) {
 	tree := newStatusTree()
 	var (
 		lastSection string
@@ -97,7 +109,8 @@ func (r *Reader) Sections(ctx context.Context) ([]Section, error) {
 			lastNode.addRow(r.starts[g] + int64(i))
 		}
 	}
-	return tree.sections(), nil
+	tree.link()
+	return tree, nil
 }
 
 // reportAt returns the report at index i of a status list's values.
@@ -113,9 +126,10 @@ func reportAt(reports *array.Struct, i int) Report {
 	}
 }
 
-// SectionRanges returns the rows whose section is id or a record beneath
-// it, as ranges in file order. It skips row groups whose section statistics
-// rule id out. An empty id covers the whole log.
+// SectionRanges returns the rows whose section is id, a record beneath it, or
+// a record that ran inside it, as ranges in file order. It skips row groups
+// whose section statistics rule the records out. An empty id covers the whole
+// log.
 func (r *Reader) SectionRanges(ctx context.Context, id string) ([]RowRange, error) {
 	if id == "" {
 		return []RowRange{{0, r.RowCount()}}, nil
@@ -124,12 +138,25 @@ func (r *Reader) SectionRanges(ctx context.Context, id string) ([]RowRange, erro
 	if id == "" {
 		return nil, nil
 	}
-	// Matching values sort from id up to, but not including, id+"0", since
-	// '0' follows '/'.
-	upper := id + "0"
+	tree, err := r.buildTree(ctx)
+	if err != nil {
+		return nil, err
+	}
+	node := tree.lookup(id)
+	if node == nil {
+		return nil, nil
+	}
+	set := map[string]struct{}{}
+	node.subtreeIDs(set)
+	lower, upper := id, id
+	for name := range set {
+		lower, upper = min(lower, name), max(upper, name)
+	}
+	upper += "\x00" // group maxima compare against the largest name, inclusive
+
 	var ranges []RowRange
 	for g := range len(r.starts) - 1 {
-		if !r.groupMayHoldSection(g, id, upper) {
+		if !r.groupMayHoldSection(g, lower, upper) {
 			continue
 		}
 		columns, err := r.readGroup(ctx, g, []int{sectionLeaf})
@@ -141,7 +168,7 @@ func (r *Reader) SectionRanges(ctx context.Context, id string) ([]RowRange, erro
 			if names.IsNull(i) {
 				continue
 			}
-			if name := names.Value(i); name != id && !strings.HasPrefix(name, id+"/") {
+			if _, ok := set[names.Value(i)]; !ok {
 				continue
 			}
 			row := r.starts[g] + int64(i)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/base64"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -213,8 +214,12 @@ func isControl(r rune) bool {
 type statusTree struct {
 	root     *statusNode
 	seq      int
+	reportNo int // global sequence number of the last applied history report
 	reported bool
 }
+
+// openEnd is the endSeq of a record that is still open.
+const openEnd = math.MaxInt
 
 type statusNode struct {
 	id       string
@@ -228,6 +233,15 @@ type statusNode struct {
 	openSeq  int
 	seenSeq  int
 	section  Section
+
+	// firstSeq and endSeq are the report sequence numbers of the record's
+	// first report and of the report that closed it (openEnd while open).
+	// contained lists the records attached beneath this one by containment,
+	// and attachedTo is the record that holds this one.
+	firstSeq, endSeq int
+	contained        []*statusNode
+	attachedTo       *statusNode
+	rolled           bool
 }
 
 func newStatusTree() *statusTree {
@@ -366,9 +380,10 @@ func activeNamedNode(n *statusNode) (*statusNode, int) {
 // applyHistory records a report into the tree during Sections without deleting
 // cleared nodes so their last state and timestamps are preserved.
 func (t *statusTree) applyHistory(r Report) {
+	t.reportNo++
 	if r.State == "clear" {
 		if n := t.lookup(r.ID); n != nil {
-			clearSubtree(n, r.Timestamp)
+			clearSubtree(n, r.Timestamp, t.reportNo)
 		}
 		return
 	}
@@ -377,6 +392,7 @@ func (t *statusTree) applyHistory(r Report) {
 		t.seq++
 		n.reported = true
 		n.seenSeq = t.seq
+		n.firstSeq = t.reportNo
 		n.section.StartTime = r.Timestamp
 		t.reported = true
 	}
@@ -385,19 +401,95 @@ func (t *statusTree) applyHistory(r Report) {
 	if r.State == "working" || r.State == "blocked" {
 		n.open = true
 		s.EndTime = 0
+		n.endSeq = openEnd
 	} else {
 		n.open = false
 		s.EndTime = r.Timestamp
+		n.endSeq = t.reportNo
 	}
 }
 
-func clearSubtree(n *statusNode, ts int64) {
+func clearSubtree(n *statusNode, ts int64, seq int) {
 	if n.reported && n.open {
 		n.open = false
 		n.section.EndTime = ts
+		n.endSeq = seq
 	}
 	for _, child := range n.order {
-		clearSubtree(child, ts)
+		clearSubtree(child, ts, seq)
+	}
+}
+
+// reaches reports whether b is a or one of a's id ancestors, following
+// containment attachments upward as well.
+func reaches(a, b *statusNode) bool {
+outer:
+	for cur := a; cur != nil; {
+		for x := cur; x != nil; x = x.parent {
+			if x == b {
+				return true
+			}
+			if x.attachedTo != nil {
+				cur = x.attachedTo
+				continue outer
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// link nests records by containment. The agent opens some records around
+// sibling records, so a record opened and closed while another was open is
+// attached beneath it. Id hierarchy takes precedence: only reported records
+// without a reported id ancestor are attached, with their id subtree, to the
+// innermost named record that contains them. Parallel records, which overlap
+// without one containing the other, do not nest.
+func (t *statusTree) link() {
+	var named, candidates []*statusNode
+	var walk func(n *statusNode, reportedAncestor bool)
+	walk = func(n *statusNode, reportedAncestor bool) {
+		named = append(named, n)
+		if n.id != "" && n.reported && !reportedAncestor {
+			candidates = append(candidates, n)
+		}
+		for _, c := range n.order {
+			walk(c, reportedAncestor || (n.id != "" && n.reported))
+		}
+	}
+	walk(t.root, false)
+	named = slices.DeleteFunc(named, func(n *statusNode) bool { return n.id == "" || !n.reported })
+	slices.SortFunc(candidates, func(a, b *statusNode) int { return cmp.Compare(a.firstSeq, b.firstSeq) })
+
+	for _, b := range candidates {
+		var best *statusNode
+		for _, a := range named {
+			if a.firstSeq >= b.firstSeq || b.endSeq > a.endSeq || reaches(a, b) {
+				continue
+			}
+			if best == nil || a.firstSeq > best.firstSeq {
+				best = a
+			}
+		}
+		if best != nil {
+			b.attachedTo = best
+			best.contained = append(best.contained, b)
+		}
+	}
+}
+
+// subtreeIDs adds the ids of n, its id descendants, and the records attached
+// beneath any of them by containment to set.
+func (n *statusNode) subtreeIDs(set map[string]struct{}) {
+	if _, ok := set[n.id]; ok {
+		return
+	}
+	set[n.id] = struct{}{}
+	for _, c := range n.order {
+		c.subtreeIDs(set)
+	}
+	for _, c := range n.contained {
+		c.subtreeIDs(set)
 	}
 }
 
@@ -409,21 +501,31 @@ func (n *statusNode) addRow(row int64) {
 	n.section.Rows++
 }
 
-// sections finalizes the tree in a single traversal: inherits app top-down
-// from nearest ancestors, rolls up row bounds bottom-up from descendants,
-// prunes the root, unreported intermediate nodes, and zero-row nodes, and
-// returns the remaining sections in first-reported order.
+// sections finalizes the tree: inherits app top-down from nearest id
+// ancestors, rolls up row bounds bottom-up from id descendants and contained
+// records, prunes the root, unreported intermediate nodes, and zero-row nodes,
+// and returns the remaining sections in first-reported order.
 func (t *statusTree) sections() []Section {
 	var kept []*statusNode
-	var walk func(n *statusNode, inheritedApp string)
-	walk = func(n *statusNode, inheritedApp string) {
-		app := n.section.App
-		if app == "" {
-			app = inheritedApp
-			n.section.App = app
+	var inherit func(n *statusNode, inheritedApp string)
+	inherit = func(n *statusNode, inheritedApp string) {
+		if n.section.App == "" {
+			n.section.App = inheritedApp
 		}
 		for _, child := range n.order {
-			walk(child, app)
+			inherit(child, n.section.App)
+		}
+	}
+	inherit(t.root, "")
+
+	var roll func(n *statusNode)
+	roll = func(n *statusNode) {
+		if n.rolled {
+			return
+		}
+		n.rolled = true
+		for _, child := range slices.Concat(n.order, n.contained) {
+			roll(child)
 			if child.section.Rows == 0 {
 				continue
 			}
@@ -439,7 +541,7 @@ func (t *statusTree) sections() []Section {
 			kept = append(kept, n)
 		}
 	}
-	walk(t.root, "")
+	roll(t.root)
 	slices.SortFunc(kept, func(a, b *statusNode) int {
 		return cmp.Compare(a.seenSeq, b.seenSeq)
 	})

@@ -59,7 +59,7 @@ Always set `limit` — logs can be very large.
 ### 5. list_log_sections - For One Part of a Log
 Lists the sections programs marked in a job's log with program status reports, such as each agent hook (`hook/agent/environment`, `hook/plugin/<name>/pre-command`). Works for passing jobs as well as failed ones. Each section has its last state (`working`, `done`, `error`, `blocked`, `idle`), an optional `msg`, start and end timestamps, and `first_rn` and `last_rn` row numbers.
 
-Pass a section id as `section` to `tail_logs`, `search_logs`, or `read_logs` to look only at that section and the sections beneath it, such as every plugin hook with `hook/plugin`. Row numbers stay the log's row numbers, and search context stops at the section's edges. Logs without reports return no sections.
+Pass a section id as `section` to `tail_logs`, `search_logs`, or `read_logs` to look only at that section, the sections beneath it, and the sections that ran inside it (opened and closed while it was open, such as hooks during `checkout`), such as every plugin hook with `hook/plugin`. Row numbers stay the log's row numbers, and search context stops at the section's edges. Logs without reports return no sections.
 
 ## Debugging Workflow
 
