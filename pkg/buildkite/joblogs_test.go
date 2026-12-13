@@ -246,6 +246,57 @@ func TestSearchLogsHandler_SeekStart(t *testing.T) {
 	assert.Equal(int64(2), seeked[1].Match.RN)
 }
 
+func TestSearchLogsReverseThroughMCP(t *testing.T) {
+	log := newTestJobLog(t, []string{
+		"error one", "setup", "error two", "retry", "running", "error three", "cleanup", "done",
+	})
+	logs := &MockBuildkiteLogsClient{
+		OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
+			return log, nil
+		},
+	}
+	impl := &mcp.Implementation{Name: "test", Version: "test"}
+	server := mcp.NewServer(impl, nil)
+	server.AddReceivingMiddleware(InjectDepsMiddleware(ToolDependencies{BuildkiteLogsClient: logs}))
+	tool, handler, _ := SearchLogs()
+	mcp.AddTool(server, &tool, handler)
+
+	ctx := t.Context()
+	st, ct := mcp.NewInMemoryTransports()
+	session, err := server.Connect(ctx, st, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	client, err := mcp.NewClient(impl, nil).Connect(ctx, ct, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	result, err := client.CallTool(ctx, &mcp.CallToolParams{
+		Name: "search_logs",
+		Arguments: map[string]any{
+			"org_slug": "acme", "pipeline_slug": "test", "build_number": "1", "job_id": "job-1",
+			"pattern": "error", "reverse": true, "limit": 2, "before_context": 2, "after_context": 1,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	type row struct {
+		Number int `json:"rn"`
+	}
+	type hit struct {
+		Match  row   `json:"match"`
+		Before []row `json:"before_context"`
+		After  []row `json:"after_context"`
+	}
+	var response struct {
+		Results []hit `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &response))
+	require.Equal(t, []hit{
+		{Match: row{5}, Before: []row{{3}, {4}}, After: []row{{6}}},
+		{Match: row{2}, Before: []row{{0}, {1}}, After: []row{{3}}},
+	}, response.Results)
+}
+
 // TestSearchLogsHandler_TerseFormat is a regression test for search_logs
 // returning the library's raw SearchResult (content/row_number/timestamp,
 // plus undocumented flags/group fields) instead of the {ts,c,rn} format
