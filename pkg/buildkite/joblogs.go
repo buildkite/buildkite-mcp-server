@@ -58,7 +58,7 @@ type SearchLogsParams struct {
 	AfterContext  int    `json:"after_context,omitempty" jsonschema:"Later lines in the log after each match, even with reverse; ignored when context is nonzero"`
 	CaseSensitive bool   `json:"case_sensitive,omitempty"`
 	InvertMatch   bool   `json:"invert_match,omitempty"`
-	Reverse       bool   `json:"reverse,omitempty" jsonschema:"Return matches from the end of the log first"`
+	Reverse       bool   `json:"reverse,omitempty" jsonschema:"Return matches last to first, applying limit in that order; context lines stay in file order"`
 	SeekStart     int    `json:"seek_start,omitempty" jsonschema:"Zero-based starting row; 0 uses the default (log end when reverse)"`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Maximum matches to return; 0 returns all"`
 }
@@ -226,7 +226,7 @@ func toTerseSearchResult(result LogMatch) TerseSearchResult {
 func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string) {
 	return mcp.Tool{
 			Name:        "search_logs",
-			Description: "Search log entries using regex patterns with optional context lines. For recent failures, try 'tail_logs' first, then use search_logs with patterns like 'error|failed|exception' and limit: 10-20. The json format: {ts: timestamp_ms, c: content, rn: row_number}.",
+			Description: "Search log entries using regex patterns with optional context lines. For recent failures, try 'tail_logs' first, then use search_logs with a pattern like 'error|failed|exception', reverse: true and limit: 10-20. The json format: {ts: timestamp_ms, c: content, rn: row_number}.",
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "Search Logs",
 				ReadOnlyHint: true,

@@ -306,7 +306,7 @@ func TestSearchLogsParamsSchema(t *testing.T) {
 		"context":        "Lines before and after each match; overrides before_context and after_context when nonzero",
 		"before_context": "Earlier lines in the log before each match, even with reverse; ignored when context is nonzero",
 		"after_context":  "Later lines in the log after each match, even with reverse; ignored when context is nonzero",
-		"reverse":        "Return matches from the end of the log first",
+		"reverse":        "Return matches last to first, applying limit in that order; context lines stay in file order",
 		"seek_start":     "Zero-based starting row; 0 uses the default (log end when reverse)",
 		"limit":          "Maximum matches to return; 0 returns all",
 	}
