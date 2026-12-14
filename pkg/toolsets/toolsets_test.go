@@ -805,7 +805,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 func TestRetryToolset(t *testing.T) {
 	registry := NewToolsetRegistry()
 	registry.RegisterToolsets(CreateBuiltinToolsets())
-	readTools := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics", "search_logs", "tail_logs", "read_logs"}
+	readTools := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics", "search_logs", "tail_logs", "read_logs", "list_log_sections"}
 
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("read_only=%t", readOnly), func(t *testing.T) {
@@ -836,9 +836,9 @@ func TestOverlappingToolsets(t *testing.T) {
 	selected := []string{ToolsetRetries, ToolsetBuilds, ToolsetLogs}
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("read_only=%t", readOnly), func(t *testing.T) {
-			expectedCount := 21
+			expectedCount := 22
 			if readOnly {
-				expectedCount = 14
+				expectedCount = 15
 			}
 			for _, tools := range [][]ToolDefinition{
 				registry.GetToolsForToolsets(selected, readOnly),
@@ -1373,7 +1373,7 @@ var stringArgumentsOutsideRequestPaths = []string{
 	"include", "key", "label", "labels", "max_timestamp", "message",
 	"min_timestamp", "name", "note", "oidc_policy", "order", "owners", "pattern",
 	"period", "policy", "query", "repository", "repository_url",
-	"retry_agent_affinity", "scope", "scope_name", "sort", "sort_by", "state",
+	"retry_agent_affinity", "scope", "scope_name", "section", "sort", "sort_by", "state",
 	"step_key", "style", "tags", "time_period", "to", "value", "version",
 	"visibility", "yaml",
 	// list_organization_usage puts resource in the request path, but its schema

@@ -179,8 +179,8 @@ var instructionSections = []instructionSection{
 	},
 	{
 		toolsets: []string{toolsets.ToolsetLogs, toolsets.ToolsetRetries},
-		tools:    []string{"tail_logs", "search_logs", "read_logs"},
-		text:     "Log investigation order: start with tail_logs to see recent output (cheapest, catches most failures), then search_logs with a pattern and limit for targeted investigation, and only use read_logs with seek and limit for deep sequential inspection. Avoid calling read_logs without a limit on large logs.",
+		tools:    []string{"tail_logs", "search_logs", "read_logs", "list_log_sections"},
+		text:     "Log investigation order: start with tail_logs to see recent output (cheapest, catches most failures), then search_logs with a pattern and limit for targeted investigation, and only use read_logs with seek and limit for deep sequential inspection. Avoid calling read_logs without a limit on large logs. To find one part of a log, such as a hook's output, call list_log_sections and pass a section id to the other log tools.",
 	},
 	{
 		toolsets:  []string{toolsets.ToolsetAnnotations},

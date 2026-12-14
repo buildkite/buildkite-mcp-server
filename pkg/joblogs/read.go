@@ -169,29 +169,39 @@ func (c *groupCache) group(index int) (*group, error) {
 }
 
 func (r *Reader) loadGroup(ctx context.Context, index int) (*group, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	table, err := r.fr.ReadRowGroups(ctx, []int{timestampColumn, contentColumn}, []int{index})
-	if err != nil {
-		return nil, fmt.Errorf("read row group %d: %w", index, err)
-	}
-	defer table.Release()
-
-	timestamp, err := column(table, timestampColumn)
-	if err != nil {
-		return nil, err
-	}
-	content, err := column(table, contentColumn)
+	// Entries leave out Section and Reports: decoding them would slow every
+	// read and search, and Sections and SectionRanges answer from them.
+	columns, err := r.readGroup(ctx, index, []int{timestampLeaf, contentLeaf})
 	if err != nil {
 		return nil, err
 	}
 	return &group{
 		index:     index,
 		first:     r.starts[index],
-		timestamp: timestamp.(*array.Int64),
-		content:   content.(*array.String),
+		timestamp: columns[0].(*array.Int64),
+		content:   columns[1].(*array.String),
 	}, nil
+}
+
+// readGroup returns the columns that hold leaves in row group index, one
+// array per column. Like groupCache, it leaves the arrays' memory to the
+// garbage collector.
+func (r *Reader) readGroup(ctx context.Context, index int, leaves []int) ([]arrow.Array, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	table, err := r.fr.ReadRowGroups(ctx, leaves, []int{index})
+	if err != nil {
+		return nil, fmt.Errorf("read row group %d: %w", index, err)
+	}
+	defer table.Release()
+	columns := make([]arrow.Array, table.NumCols())
+	for i := range columns {
+		if columns[i], err = column(table, i); err != nil {
+			return nil, err
+		}
+	}
+	return columns, nil
 }
 
 // column returns one column of a table as a single array.
