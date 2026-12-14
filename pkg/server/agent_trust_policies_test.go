@@ -44,7 +44,7 @@ func TestAgentTrustPolicyRequests(t *testing.T) {
 			defer api.Close()
 			client, err := buildkiteapi.NewOpts(buildkiteapi.WithBaseURL(api.URL + "/"))
 			require.NoError(t, err)
-			session := connectTestSession(t, NewMCPServer("test", buildkite.ToolDependencies{AgentTrustPoliciesClient: client.AgentTrustPolicies}, WithToolsets("all", "agent_trust_policies")))
+			session := connectTestSession(t, NewMCPServer("test", buildkite.ToolDependencies{AgentTrustPoliciesClient: client.AgentTrustPolicies}))
 			args := map[string]any{"org_slug": "acme", "cluster_id": "cluster-1"}
 			if tc.tool == "get_agent_trust_policy" || tc.tool == "update_agent_trust_policy" {
 				args["policy_id"] = "p1"
@@ -71,7 +71,7 @@ func TestAgentTrustPolicyErrors(t *testing.T) {
 	defer api.Close()
 	client, err := buildkiteapi.NewOpts(buildkiteapi.WithBaseURL(api.URL + "/"))
 	require.NoError(t, err)
-	session := connectTestSession(t, NewMCPServer("test", buildkite.ToolDependencies{AgentTrustPoliciesClient: client.AgentTrustPolicies}, WithToolsets("agent_trust_policies")))
+	session := connectTestSession(t, NewMCPServer("test", buildkite.ToolDependencies{AgentTrustPoliciesClient: client.AgentTrustPolicies}, WithToolsets("clusters")))
 	for _, tc := range []struct{ tool, args, want string }{
 		{"list_agent_trust_policies", `{}`, "Not Found"},
 		{"list_agent_trust_policies", `{"after":"a","before":"b"}`, "mutually exclusive"},

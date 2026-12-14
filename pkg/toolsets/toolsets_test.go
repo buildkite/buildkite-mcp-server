@@ -888,26 +888,32 @@ func TestOptInToolsetsAreLeftOutOfAll(t *testing.T) {
 	require.NotContains(t, AllToolsets(), ToolsetProgramStatus)
 }
 
-func TestAgentTrustPolicyToolset(t *testing.T) {
+func TestAgentTrustPoliciesInClusters(t *testing.T) {
 	registry := NewToolsetRegistry()
 	registry.RegisterToolsets(CreateBuiltinToolsets())
-	enabled := []string{ToolsetAgentTrustPolicies}
-	reads := []string{"list_agent_trust_policies", "get_agent_trust_policy"}
-	writes := []string{"create_agent_trust_policy", "update_agent_trust_policy"}
-	tools := registry.GetEnabledTools(enabled, false)
-	require.Len(t, tools, 4)
-	require.Len(t, registry.GetEnabledTools(enabled, true), 2)
-	require.NotContains(t, AllToolsets(), ToolsetAgentTrustPolicies)
-	for _, tool := range tools {
-		require.False(t, tool.IsMinimumAccess())
-		if tool.IsReadOnly() {
-			require.Contains(t, reads, tool.Tool.Name)
-			require.Equal(t, []string{"read_clusters"}, tool.RequiredScopes)
-		} else {
-			require.Contains(t, writes, tool.Tool.Name)
-			require.Equal(t, []string{"write_clusters"}, tool.RequiredScopes)
-			require.Equal(t, new(tool.Tool.Name == "update_agent_trust_policy"), tool.Tool.Annotations.DestructiveHint)
+	for _, readOnly := range []bool{false, true} {
+		var names []string
+		for _, tool := range registry.GetEnabledTools([]string{ToolsetClusters}, readOnly) {
+			if !strings.Contains(tool.Tool.Name, "agent_trust_polic") {
+				continue
+			}
+
+			names = append(names, tool.Tool.Name)
+			require.False(t, tool.IsMinimumAccess())
+			if tool.IsReadOnly() {
+				require.Equal(t, []string{"read_clusters"}, tool.RequiredScopes)
+			} else {
+				require.Equal(t, []string{"write_clusters"}, tool.RequiredScopes)
+				require.Equal(t, new(tool.Tool.Name == "update_agent_trust_policy"), tool.Tool.Annotations.DestructiveHint)
+			}
 		}
+
+		want := []string{"list_agent_trust_policies", "get_agent_trust_policy"}
+		if !readOnly {
+			want = append(want, "create_agent_trust_policy", "update_agent_trust_policy")
+		}
+
+		require.ElementsMatch(t, want, names)
 	}
 }
 
