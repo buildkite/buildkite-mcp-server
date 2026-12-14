@@ -56,8 +56,8 @@ type SearchLogsParams struct {
 	Context       int    `json:"context,omitempty" jsonschema:"Lines before and after each match; overrides before_context and after_context when nonzero"`
 	BeforeContext int    `json:"before_context,omitempty" jsonschema:"Earlier lines in the log before each match, even with reverse; ignored when context is nonzero"`
 	AfterContext  int    `json:"after_context,omitempty" jsonschema:"Later lines in the log after each match, even with reverse; ignored when context is nonzero"`
-	CaseSensitive bool   `json:"case_sensitive,omitempty"`
-	InvertMatch   bool   `json:"invert_match,omitempty"`
+	CaseSensitive bool   `json:"case_sensitive,omitempty" jsonschema:"Match case; defaults to false"`
+	InvertMatch   bool   `json:"invert_match,omitempty" jsonschema:"Return entries that do not match; use with a narrow pattern and a limit"`
 	Reverse       bool   `json:"reverse,omitempty" jsonschema:"Return matches last to first, applying limit in that order; context lines stay in file order"`
 	SeekStart     int    `json:"seek_start,omitempty" jsonschema:"Zero-based starting row; 0 uses the default (log end when reverse)"`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Maximum matches to return; 0 returns all"`
@@ -228,7 +228,7 @@ func toTerseSearchResult(result LogMatch) TerseSearchResult {
 func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string) {
 	return mcp.Tool{
 			Name:        "search_logs",
-			Description: "Search log entries using regex patterns with optional context lines. For recent failures, try 'tail_logs' first, then use search_logs with a pattern like 'error|failed|exception', reverse: true and limit: 10-20. The json format: {ts: timestamp_ms, c: content, rn: row_number}.",
+			Description: "Search log entries using regex patterns with optional context lines. For recent failures, try 'tail_logs' first, then use search_logs with a pattern like 'error|failed|exception', reverse: true and limit: 10-20. Specific markers are less noisy, such as 'Failure/Error' (RSpec), '\\.go:\\d+:\\d+' (Go compiler errors) or 'exited with status'. The json format: {ts: timestamp_ms, c: content, rn: row_number}.",
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "Search Logs",
 				ReadOnlyHint: true,
@@ -312,7 +312,7 @@ func SearchLogs() (mcp.Tool, mcp.ToolHandlerFor[SearchLogsParams, any], []string
 func TailLogs() (mcp.Tool, mcp.ToolHandlerFor[TailLogsParams, any], []string) {
 	return mcp.Tool{
 			Name:        "tail_logs",
-			Description: "Show the last N entries from the log file. RECOMMENDED for failure diagnosis - most build failures appear in the final log entries. More token-efficient than read_logs for recent issues. The json format: {ts: timestamp_ms, c: content, rn: row_number}.",
+			Description: "Show the last N entries from the log file. RECOMMENDED for failure diagnosis - most build failures appear in the final log entries. If the tail shows only cleanup (container teardown, hooks, artifact upload), use search_logs with reverse: true to find the failure, then read_logs from its rn. More token-efficient than read_logs for recent issues. The json format: {ts: timestamp_ms, c: content, rn: row_number}.",
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "Tail Logs",
 				ReadOnlyHint: true,

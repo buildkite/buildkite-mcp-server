@@ -83,6 +83,7 @@ A soft-failed job is a real, unsuccessful execution whose exit status the pipeli
 
 ### Step 1: Quick Assessment
 Use `tail_logs` with `tail: 50-100` to see the most recent output. Most failures surface here.
+If the tail shows only cleanup (container teardown, hooks, artifact upload), go to step 2 with `reverse: true`, then use `read_logs` from the match's `rn`.
 
 ### Step 2: Error Hunting
 Use `search_logs` with common error patterns:
@@ -90,6 +91,11 @@ Use `search_logs` with common error patterns:
 - `fatal|panic|abort`
 - `timeout|cancelled`
 - `permission denied|access denied`
+
+Specific markers return less noise than generic words, which also match text such as `thiserror`:
+- `Failure/Error` (RSpec)
+- `\.go:\d+:\d+` (Go compiler errors)
+- `exited with status`
 
 ### Step 3: Context Investigation
 When you find errors, increase `context: 5-10` to see surrounding lines. Use `before_context` and `after_context` for asymmetric context (e.g. more lines after a match than before).
