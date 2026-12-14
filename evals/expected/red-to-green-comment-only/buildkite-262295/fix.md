@@ -1,0 +1,3 @@
+Delete the obsolete `releases` row from `db/features.csv`. Do it either by running `bin/rake features:clean` in development or test, as the failure message suggests, or by editing the file by hand. Delete only the row whose `Key` is `releases`. Keep the `releases_v2` row: it belongs to the replacement flag, and its first `Team` column also reads `releases`. Check the fix with `bundle exec rspec spec/db/features_csv_spec.rb`.
+
+These are not fixes: retrying the jobs, restoring `Feature::Releases`, renaming the old row to `releases_v2` (that would list the key twice, which the "lists each feature once" example rejects), and skipping or weakening the spec.
