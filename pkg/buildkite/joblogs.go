@@ -83,8 +83,10 @@ type TerseLogEntry struct {
 	TS int64  `json:"ts,omitempty"`
 }
 
+// sanitize filters log content as plain text: logs are not HTML, and the HTML
+// filter would drop text such as Ruby's "<top (required)>" and escape quotes.
 func (e *TerseLogEntry) sanitize() {
-	e.C = sanitize.SanitizeJSONString(e.C)
+	e.C = sanitize.SanitizePlainTextJSONString(e.C)
 }
 
 // TerseSearchResult is a LogMatch in the {ts,c,rn} format documented for
