@@ -130,6 +130,17 @@ It does not require reading logs or changing jobs.
 
 ---
 
+## Managing agent trust policies
+
+The agent trust policy endpoints are in preview. Your organization needs access to the preview and you need `manage_cluster` on the cluster, even for reads. A 404 can mean the preview is unavailable or the policy is missing.
+
+Set `BUILDKITE_TOOLSETS=all,agent_trust_policies` to opt in alongside the default tools. Neither `all` alone nor `clusters` includes these tools.
+
+- `list_agent_trust_policies` and `get_agent_trust_policy` require `read_clusters`. Supply `org_slug` and `cluster_id`, then use a policy's UUID as `policy_id` for get or update. List accepts `per_page` and either `after` or `before` from the pagination links. Both reads accept `include_deleted` to inspect deleted policies and revocation progress.
+- `create_agent_trust_policy` and `update_agent_trust_policy` require `write_clusters`. Create requires `name`, `oidc_issuer` and `oidc_subject`. Scope the subject to a specific repository, environment or branch. On update, omitted fields stay unchanged. Use `[]` to remove permissions, `{}` to clear exact claim matches, and `null` to clear `oidc_claim_conditions` or `allowed_ip_addresses`.
+
+Read-only mode excludes both writes. Minimum-access mode excludes all four tools. Set `enabled: false` to stop new registrations without disconnecting existing agents. The toolset cannot delete policies or revoke agent access.
+
 ## Configuring scoped cluster agent tokens
 
 The `clusters` toolset includes `list_cluster_tokens`, `get_cluster_token`,

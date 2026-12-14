@@ -27,6 +27,7 @@ func (c *StdioCmd) Run(ctx context.Context, globals *Globals) error {
 		PipelineSchedulesClient:     globals.Client.PipelineSchedules,
 		ClustersClient:              globals.Client.Clusters,
 		ClusterTokensClient:         globals.Client.ClusterTokens,
+		AgentTrustPoliciesClient:    globals.Client.AgentTrustPolicies,
 		ClusterSecretsClient:        globals.Client.ClusterSecrets,
 		CacheRegistriesClient:       globals.Client.CacheRegistries,
 		PackageRegistriesClient:     globals.Client.PackageRegistriesService,

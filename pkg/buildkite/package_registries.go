@@ -71,9 +71,9 @@ func UpdatePackageRegistry() (mcp.Tool, mcp.ToolHandlerFor[UpdatePackageRegistry
 			return utils.NewToolResultError(err.Error()), nil, nil
 		}
 		input := buildkite.UpdatePackageRegistryInput{
-			Description: packageRegistryMetadata(args.Description, fields["description"]),
-			Emoji:       packageRegistryMetadata(args.Emoji, fields["emoji"]),
-			Color:       packageRegistryMetadata(args.Color, fields["color"]),
+			Description: nullableString(args.Description, fields["description"]),
+			Emoji:       nullableString(args.Emoji, fields["emoji"]),
+			Color:       nullableString(args.Color, fields["color"]),
 		}
 		if args.Visibility != "" {
 			input.Visibility = buildkite.Some(args.Visibility)
@@ -115,7 +115,7 @@ func UpdatePackageRegistry() (mcp.Tool, mcp.ToolHandlerFor[UpdatePackageRegistry
 	}, []string{"write_registries"}
 }
 
-func packageRegistryMetadata(value *string, raw json.RawMessage) buildkite.Optional[string] {
+func nullableString(value *string, raw json.RawMessage) buildkite.Optional[string] {
 	if value != nil {
 		return buildkite.Some(*value)
 	}

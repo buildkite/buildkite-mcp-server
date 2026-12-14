@@ -251,6 +251,7 @@ func NewTool(tool mcp.Tool, register func(s *mcp.Server), scopes []string) ToolD
 const (
 	ToolsetAll                   = "all" // Special name to enable all toolsets
 	ToolsetClusters              = "clusters"
+	ToolsetAgentTrustPolicies    = "agent_trust_policies"
 	ToolsetClusterSecrets        = "cluster_secrets"
 	ToolsetCacheRegistries       = "cache_registries"
 	ToolsetPackages              = "packages"
@@ -273,6 +274,7 @@ const (
 var ValidToolsets = []string{
 	ToolsetAll,
 	ToolsetClusters,
+	ToolsetAgentTrustPolicies,
 	ToolsetClusterSecrets,
 	ToolsetCacheRegistries,
 	ToolsetPackages,
@@ -295,6 +297,7 @@ var ValidToolsets = []string{
 // OptInToolsets are left out of ToolsetAll and must be named to be enabled,
 // such as toolsets whose API is only enabled for some organizations.
 var OptInToolsets = []string{
+	ToolsetAgentTrustPolicies,
 	ToolsetProgramStatus,
 }
 
@@ -396,6 +399,16 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.UpdateClusterQueue),
 				newToolDef(buildkite.PauseClusterQueueDispatch),
 				newToolDef(buildkite.ResumeClusterQueueDispatch),
+			},
+		},
+		ToolsetAgentTrustPolicies: {
+			Name:        "Agent Trust Policies",
+			Description: "Inspect and configure OIDC agent registration policies for a cluster",
+			Tools: []ToolDefinition{
+				newToolDef(buildkite.ListAgentTrustPolicies),
+				newToolDef(buildkite.GetAgentTrustPolicy),
+				newToolDef(buildkite.CreateAgentTrustPolicy),
+				newToolDef(buildkite.UpdateAgentTrustPolicy),
 			},
 		},
 		ToolsetClusterSecrets: {

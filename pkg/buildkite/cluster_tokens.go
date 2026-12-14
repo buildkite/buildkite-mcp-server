@@ -101,7 +101,7 @@ func CreateClusterToken() (mcp.Tool, mcp.ToolHandlerFor[CreateClusterTokenArgs, 
 	return mcp.Tool{
 		Name:        "create_cluster_token",
 		Description: "Create a cluster agent token with optional permissions and queue restrictions. The token secret is returned only on creation. Null fields are not accepted. Feature availability and validation are enforced by the API",
-		InputSchema: clusterTokenInputSchema[CreateClusterTokenArgs](),
+		InputSchema: inputSchemaWithNullableFields[CreateClusterTokenArgs](),
 		Annotations: &mcp.ToolAnnotations{Title: "Create Cluster Token", DestructiveHint: new(false)},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreateClusterTokenArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreateClusterToken")
@@ -132,7 +132,7 @@ func UpdateClusterToken() (mcp.Tool, mcp.ToolHandlerFor[UpdateClusterTokenArgs, 
 	return mcp.Tool{
 		Name:        "update_cluster_token",
 		Description: "Update a cluster agent token's metadata, permission allowlist, or queue access; omitted fields remain unchanged and null fields are not accepted. Queue changes affect new agent registrations, not existing agents or jobs. API validation and feature availability apply",
-		InputSchema: clusterTokenInputSchema[UpdateClusterTokenArgs](),
+		InputSchema: inputSchemaWithNullableFields[UpdateClusterTokenArgs](),
 		Annotations: &mcp.ToolAnnotations{Title: "Update Cluster Token", DestructiveHint: new(true)},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdateClusterTokenArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdateClusterToken")
@@ -162,15 +162,21 @@ func UpdateClusterToken() (mcp.Tool, mcp.ToolHandlerFor[UpdateClusterTokenArgs, 
 	}, []string{"write_clusters"}
 }
 
-// The inferred schema permits null for Go pointers and slices, but the API does
-// not. Reject null before decoding can collapse it into an omitted field.
-func clusterTokenInputSchema[T any]() *jsonschema.Schema {
+// Only accept null where the API allows it, even if the inferred schema
+// permits null for other pointers, maps or slices.
+func inputSchemaWithNullableFields[T any](nullable ...string) *jsonschema.Schema {
 	schema, err := jsonschema.For[T](nil)
 	if err != nil {
-		panic(fmt.Sprintf("generate cluster token input schema: %v", err))
+		panic(fmt.Sprintf("generate tool input schema: %v", err))
 	}
-	for _, field := range schema.Properties {
+
+	for name, field := range schema.Properties {
+		if slices.Contains(nullable, name) {
+			continue
+		}
+
 		field.Types = slices.DeleteFunc(field.Types, func(t string) bool { return t == "null" })
 	}
+
 	return schema
 }
