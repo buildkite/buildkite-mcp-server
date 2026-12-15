@@ -2,8 +2,21 @@
 
 set -euo pipefail
 
-# Build an image for the toolchain and load it into the local image store.
 if [ "${BUILDKITE_STEP_KEY:-}" == "agent" ]; then
+    # The step starts as a single job; that first job grows it to one parallel
+    # job per evals.yaml matrix entry. Parallelism can only be changed while
+    # the step is running, so this happens here rather than in an earlier step.
+    if [ "${BUILDKITE_PARALLEL_JOB:-0}" == "0" ] && [ "${BUILDKITE_PARALLEL_JOB_COUNT:-1}" == "1" ]; then
+        # Pin the fixture build before any other job exists, so it has a single
+        # writer and every entry job diagnoses the same build. Only when the
+        # matrix uses the fixtures; ORG_SLUG matches babystand.sh.
+        if grep -v '^[[:space:]]*#' evals/evals.yaml | grep -q 'resolve-fixture-job.sh'; then
+            ORG_SLUG="${EVAL_ORG_SLUG:-anothertest}" ./evals/scripts/resolve-fixture-job.sh --pin-only
+        fi
+        ./evals/scripts/size-matrix.sh
+    fi
+
+    # Build an image for the toolchain and load it into the local image store.
     docker build \
 	-f evals/Dockerfile \
         --load \

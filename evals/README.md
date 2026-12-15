@@ -289,7 +289,10 @@ All new code are mostly in `evals/` folder
 * evals.yaml
   * The eval matrix: each entry pins an agent, model, prompt template, scenario
     (setup bash + vars), MCP version, and optional comparison base/target.
-    babystand.sh executes every entry in order. Override the file with
+    In CI each entry runs as its own parallel job (the agent step's first job
+    sets the step's parallelism to the entry count; job N runs entry N), so a
+    single failed entry can be retried by retrying its own job. Locally,
+    babystand.sh runs every entry sequentially. Override the file with
     `EVALS_CONFIG`. The per-field semantics are documented at the top of the file.
   * Scenarios can live in ANY Buildkite org (tokens are single-org), so an entry
     may set `token_env` to the name of the env var holding its org's token —
