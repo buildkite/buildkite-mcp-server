@@ -31,8 +31,7 @@ cat "$file"
 """
 
 # Keeps build meta-data as files in $STUB_DIR/meta and logs each call. Like the
-# real agent, `exists` exits 100 for a missing key. A file at
-# $STUB_DIR/racing-pin stands in for another job's set landing right after ours.
+# real agent, `exists` exits 100 for a missing key.
 STUB_AGENT = """#!/bin/bash
 set -eu
 echo "$*" >> "$STUB_DIR/agent-calls"
@@ -41,8 +40,7 @@ file="$STUB_DIR/meta/$(printf '%s' "$3" | tr -c 'A-Za-z0-9' _)"
 case "$2" in
     exists) [[ -f "$file" ]] || exit 100 ;;
     get) cat "$file" ;;
-    set) mkdir -p "$STUB_DIR/meta"; if [[ $# -ge 4 ]]; then printf '%s' "$4"; else cat; fi > "$file"
-         [[ ! -f "$STUB_DIR/racing-pin" ]] || cp "$STUB_DIR/racing-pin" "$file" ;;
+    set) mkdir -p "$STUB_DIR/meta"; if [[ $# -ge 4 ]]; then printf '%s' "$4"; else cat; fi > "$file" ;;
     *) exit 2 ;;
 esac
 """
@@ -187,7 +185,7 @@ class ResolveFixtureJobCiTest(ResolveBase):
         agent = self.api.bin / "buildkite-agent"
         agent.write_text(STUB_AGENT)
         agent.chmod(0o755)
-        self.env.update(BUILDKITE_JOB_ID="job-uuid", PIN_SETTLE_SECONDS="0")
+        self.env["BUILDKITE_JOB_ID"] = "job-uuid"
 
     def container(self, n):
         """Env of another parallel job: own TMPDIR and a slightly later DATETIME."""
@@ -199,40 +197,59 @@ class ResolveFixtureJobCiTest(ResolveBase):
         path = self.api.dir / "agent-calls"
         return path.read_text().splitlines() if path.exists() else []
 
-    def test_resolves_once_and_sets_trimmed_meta_data(self):
+    def pin_only(self, **env):
+        """The agent step's first job, from .buildkite/hooks/post-checkout."""
+        return subprocess.run(
+            [str(SCRIPTS / "resolve-fixture-job.sh"), "--pin-only"],
+            env={k: v for k, v in {**self.env, **env}.items() if k not in ("DATETIME",)},
+            capture_output=True, text=True, timeout=15)
+
+    def sets(self):
+        return [c for c in self.agent_calls() if c.startswith("meta-data set ")]
+
+    def test_pin_only_sets_trimmed_meta_data(self):
         noisy = build(4, FIXTURE_JOBS)
         noisy["creator"] = {"name": "someone"}
         noisy["jobs"][0]["log_url"] = "https://example.invalid/log"
         self.api.respond([noisy])
-        result, written = self.resolve("buried_test_failure")
+        result = self.pin_only()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(written, f"JOB_URL={BUILD_URL.format(4)}#job-4-buried_test_failure\n")
         self.assertEqual(len(self.api.requests()), 1)
-        sets = [c for c in self.agent_calls() if c.startswith("meta-data set ")]
-        self.assertEqual(len(sets), 1)
+        self.assertEqual(len(self.sets()), 1)
         key = "eval-fixture-pin:program-status-eval-fixtures:anothertest"
-        self.assertTrue(sets[0].startswith(f"meta-data set {key} "))
+        self.assertTrue(self.sets()[0].startswith(f"meta-data set {key} "))
         pin = json.loads(next((self.api.dir / "meta").iterdir()).read_text())
         self.assertEqual(set(pin), {"number", "web_url", "finished_at", "jobs"})
         self.assertEqual(len(pin["jobs"]), len(FIXTURE_JOBS))
         for job in pin["jobs"]:
             self.assertEqual(set(job), {"id", "step_key", "state", "retried"})
 
-    def test_pin_is_shared_across_containers(self):
-        # A newer build finishes after the first container pinned build 4.
+    def test_entry_jobs_share_the_pin_and_a_retried_first_job_keeps_it(self):
+        # A newer build finishes after the first job pinned build 4.
         self.api.respond([build(4, FIXTURE_JOBS)], [build(5, FIXTURE_JOBS)])
-        first, a = self.resolve("buried_test_failure", **self.container(1))
+        first = self.pin_only()
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(len(self.api.requests()), 1)
-        for n, key in ((2, "buried_test_failure"), (3, "timed_out_blocked")):
+        retried = self.pin_only()
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertIn("keeping pinned build 4", retried.stderr)
+        for n, key in ((1, "buried_test_failure"), (2, "buried_test_failure"), (3, "timed_out_blocked")):
             with self.subTest(container=n):
-                second, b = self.resolve(key, **self.container(n))
-                self.assertEqual(second.returncode, 0, second.stderr)
-                self.assertEqual(b, f"JOB_URL={BUILD_URL.format(4)}#job-4-{key}\n")
-                if key == "buried_test_failure":
-                    self.assertEqual(a, b)
+                result, written = self.resolve(key, **self.container(n))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(written, f"JOB_URL={BUILD_URL.format(4)}#job-4-{key}\n")
         self.assertEqual(len(self.api.requests()), 1)
-        self.assertEqual(len([c for c in self.agent_calls() if " set " in c]), 1)
+        self.assertEqual(len(self.sets()), 1)
+
+    def test_entry_job_without_pin_fails(self):
+        # Entry jobs never resolve or set the pin themselves: only the first
+        # job writes it, so there is no race between writers.
+        self.api.respond([build(4, FIXTURE_JOBS)])
+        result, written = self.resolve("buried_test_failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no fixture pin", result.stderr)
+        self.assertEqual(written, "")
+        self.assertEqual(self.api.requests(), [])
+        self.assertEqual(self.sets(), [])
 
     def test_corrupt_meta_data_fails_loudly(self):
         for name, value in (("not json", "oops{"), ("no web_url", '{"number": 4}')):
@@ -247,36 +264,34 @@ class ResolveFixtureJobCiTest(ResolveBase):
                 self.assertEqual(written, "")
                 self.assertEqual(self.api.requests(), [])
 
-    def test_meta_data_check_error_fails_without_overwriting_pin(self):
-        # An agent API error from `exists` is not "no pin": re-resolving would
-        # overwrite the pin other jobs already use.
+    def test_meta_data_check_error_fails_without_setting_pin(self):
+        # An agent API error from `exists` is not "no pin".
         self.api.respond([build(5, FIXTURE_JOBS)])
         agent = self.api.bin / "buildkite-agent"
         agent.write_text(STUB_AGENT.replace('exists) [[ -f "$file" ]] || exit 100 ;;', 'exists) exit 1 ;;'))
-        result, written = self.resolve("buried_test_failure")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("cannot check build meta-data", result.stderr)
-        self.assertEqual(written, "")
+        for name, run in (("pin-only", lambda: (self.pin_only(), "")),
+                          ("entry", lambda: self.resolve("buried_test_failure"))):
+            with self.subTest(name):
+                result, written = run()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot check build meta-data", result.stderr)
+                self.assertEqual(written, "")
         self.assertEqual(self.api.requests(), [])
-        self.assertEqual([c for c in self.agent_calls() if " set " in c], [])
-
-    def test_racing_jobs_converge_on_the_stored_pin(self):
-        # This job resolves build 4, but a racing job's set of build 5 lands
-        # last: this job must use the stored build 5, like the racing job does.
-        self.api.respond([build(4, FIXTURE_JOBS)])
-        (self.api.dir / "racing-pin").write_text(json.dumps(build(5, FIXTURE_JOBS)))
-        result, written = self.resolve("buried_test_failure")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(written, f"JOB_URL={BUILD_URL.format(5)}#job-5-buried_test_failure\n")
+        self.assertEqual(self.sets(), [])
 
     def test_meta_data_set_failure_fails_loudly(self):
         self.api.respond([build(4, FIXTURE_JOBS)])
         agent = self.api.bin / "buildkite-agent"
         agent.write_text(STUB_AGENT.replace('set) mkdir', 'set) exit 1; mkdir'))
-        result, written = self.resolve("buried_test_failure")
+        result = self.pin_only()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot set build meta-data", result.stderr)
-        self.assertEqual(written, "")
+
+    def test_pin_only_needs_ci(self):
+        result = self.pin_only(BUILDKITE_JOB_ID="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--pin-only needs CI", result.stderr)
+        self.assertEqual(self.api.requests(), [])
 
 
 class BabystandFixtureEntriesTest(unittest.TestCase):
