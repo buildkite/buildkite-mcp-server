@@ -58,22 +58,34 @@ resolve_build() {
     [[ -n "$BUILD" ]] || fail "no failed build finished in the last 30 days: $url"
 }
 
+read_pin() {
+    BUILD="$(buildkite-agent meta-data get "$KEY")" || fail "cannot read build meta-data '$KEY'"
+    jq -e '.web_url | type == "string"' <<<"$BUILD" >/dev/null 2>&1 \
+        || fail "build meta-data '$KEY' is not a valid pin"
+}
+
 if [[ "$CI_MODE" == true ]]; then
-    if buildkite-agent meta-data exists "$KEY"; then
-        BUILD="$(buildkite-agent meta-data get "$KEY")" || fail "cannot read build meta-data '$KEY'"
-        jq -e '.web_url | type == "string"' <<<"$BUILD" >/dev/null 2>&1 \
-            || fail "build meta-data '$KEY' is not a valid pin"
-    else
-        # Parallel jobs start within seconds, so two may both miss the key and
-        # each resolve and set it. They get the same latest failed build unless
-        # a fixture build finishes in that window. Accepted, no locking: the
-        # last set wins in meta-data, but each job uses what it resolved.
-        resolve_build
-        BUILD="$(jq -c '{number, web_url, finished_at,
-            jobs: [.jobs[]? | {id, step_key, state, retried}]}' <<<"$BUILD")" \
-            || fail "cannot trim build JSON"
-        buildkite-agent meta-data set "$KEY" "$BUILD" || fail "cannot set build meta-data '$KEY'"
-    fi
+    # `meta-data exists` exits 0 when the key is set and 100 when it isn't; any
+    # other status is an error, which must not be mistaken for "no pin" (that
+    # would overwrite the pin other jobs already use).
+    EXISTS=0
+    buildkite-agent meta-data exists "$KEY" || EXISTS=$?
+    case "$EXISTS" in
+        0) read_pin ;;
+        100)
+            resolve_build
+            BUILD="$(jq -c '{number, web_url, finished_at,
+                jobs: [.jobs[]? | {id, step_key, state, retried}]}' <<<"$BUILD")" \
+                || fail "cannot trim build JSON"
+            buildkite-agent meta-data set "$KEY" "$BUILD" || fail "cannot set build meta-data '$KEY'"
+            # Parallel jobs can both miss the key and each set it. Wait for any
+            # racing set to land, then use the stored value rather than our own,
+            # so racing jobs converge on the last value written.
+            sleep "${PIN_SETTLE_SECONDS:-5}"
+            read_pin
+            ;;
+        *) fail "cannot check build meta-data '$KEY' (buildkite-agent exited $EXISTS)" ;;
+    esac
     write_pin "$BUILD"
 elif [[ ! -s "$PIN" ]]; then
     resolve_build

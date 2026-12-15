@@ -30,16 +30,19 @@ file="$STUB_DIR/responses/$n.json"
 cat "$file"
 """
 
-# Keeps build meta-data as files in $STUB_DIR/meta and logs each call.
+# Keeps build meta-data as files in $STUB_DIR/meta and logs each call. Like the
+# real agent, `exists` exits 100 for a missing key. A file at
+# $STUB_DIR/racing-pin stands in for another job's set landing right after ours.
 STUB_AGENT = """#!/bin/bash
 set -eu
 echo "$*" >> "$STUB_DIR/agent-calls"
 [[ "$1 $2" == "meta-data "* ]] || exit 2
 file="$STUB_DIR/meta/$(printf '%s' "$3" | tr -c 'A-Za-z0-9' _)"
 case "$2" in
-    exists) [[ -f "$file" ]] ;;
+    exists) [[ -f "$file" ]] || exit 100 ;;
     get) cat "$file" ;;
-    set) mkdir -p "$STUB_DIR/meta"; if [[ $# -ge 4 ]]; then printf '%s' "$4"; else cat; fi > "$file" ;;
+    set) mkdir -p "$STUB_DIR/meta"; if [[ $# -ge 4 ]]; then printf '%s' "$4"; else cat; fi > "$file"
+         [[ ! -f "$STUB_DIR/racing-pin" ]] || cp "$STUB_DIR/racing-pin" "$file" ;;
     *) exit 2 ;;
 esac
 """
@@ -184,7 +187,7 @@ class ResolveFixtureJobCiTest(ResolveBase):
         agent = self.api.bin / "buildkite-agent"
         agent.write_text(STUB_AGENT)
         agent.chmod(0o755)
-        self.env["BUILDKITE_JOB_ID"] = "job-uuid"
+        self.env.update(BUILDKITE_JOB_ID="job-uuid", PIN_SETTLE_SECONDS="0")
 
     def container(self, n):
         """Env of another parallel job: own TMPDIR and a slightly later DATETIME."""
@@ -243,6 +246,28 @@ class ResolveFixtureJobCiTest(ResolveBase):
                 self.assertIn("not a valid pin", result.stderr)
                 self.assertEqual(written, "")
                 self.assertEqual(self.api.requests(), [])
+
+    def test_meta_data_check_error_fails_without_overwriting_pin(self):
+        # An agent API error from `exists` is not "no pin": re-resolving would
+        # overwrite the pin other jobs already use.
+        self.api.respond([build(5, FIXTURE_JOBS)])
+        agent = self.api.bin / "buildkite-agent"
+        agent.write_text(STUB_AGENT.replace('exists) [[ -f "$file" ]] || exit 100 ;;', 'exists) exit 1 ;;'))
+        result, written = self.resolve("buried_test_failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot check build meta-data", result.stderr)
+        self.assertEqual(written, "")
+        self.assertEqual(self.api.requests(), [])
+        self.assertEqual([c for c in self.agent_calls() if " set " in c], [])
+
+    def test_racing_jobs_converge_on_the_stored_pin(self):
+        # This job resolves build 4, but a racing job's set of build 5 lands
+        # last: this job must use the stored build 5, like the racing job does.
+        self.api.respond([build(4, FIXTURE_JOBS)])
+        (self.api.dir / "racing-pin").write_text(json.dumps(build(5, FIXTURE_JOBS)))
+        result, written = self.resolve("buried_test_failure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(written, f"JOB_URL={BUILD_URL.format(5)}#job-5-buried_test_failure\n")
 
     def test_meta_data_set_failure_fails_loudly(self):
         self.api.respond([build(4, FIXTURE_JOBS)])
