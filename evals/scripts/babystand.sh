@@ -1198,15 +1198,43 @@ if [[ -n "${DOT_IDS// }" ]]; then
     exit 1
 fi
 
+# In CI each entry is its own Buildkite parallel job (the step's first job sets
+# its parallelism to the entry count): job N runs entry N. Without
+# BUILDKITE_PARALLEL_JOB (local runs) every entry runs sequentially.
+if [[ -n "${BUILDKITE_PARALLEL_JOB:-}" ]]; then
+    if ! [[ "$BUILDKITE_PARALLEL_JOB" =~ ^[0-9]+$ ]]; then
+        echo "babystand: BUILDKITE_PARALLEL_JOB must be a non-negative integer (got '$BUILDKITE_PARALLEL_JOB')." >&2
+        exit 1
+    fi
+    # Force base 10 so a value like 08 isn't read as invalid octal.
+    JOB_INDEX=$((10#$BUILDKITE_PARALLEL_JOB))
+    if [[ "$JOB_INDEX" -ge "$ENTRY_COUNT" ]]; then
+        echo "NOTICE: parallel job $BUILDKITE_PARALLEL_JOB has no matrix entry (matrix has $ENTRY_COUNT entries); nothing to run." >&2
+        exit 0
+    fi
+    # The first job still reports a count of 1: it was created before it grew
+    # the step to one job per entry.
+    if [[ -n "${BUILDKITE_PARALLEL_JOB_COUNT:-}" && "$BUILDKITE_PARALLEL_JOB_COUNT" != "1" \
+            && "$BUILDKITE_PARALLEL_JOB_COUNT" != "$ENTRY_COUNT" ]]; then
+        echo "WARNING: parallelism ($BUILDKITE_PARALLEL_JOB_COUNT) and matrix size ($ENTRY_COUNT) disagree." >&2
+    fi
+    echo "*** Parallel job $((JOB_INDEX + 1))/${BUILDKITE_PARALLEL_JOB_COUNT:-?} -> entry '$(jq -r ".[$JOB_INDEX].id" <<<"$MATRIX_JSON")'"
+    INDICES="$JOB_INDEX"
+else
+    INDICES="$(seq 0 $((ENTRY_COUNT - 1)))"
+fi
+
 FAILED_ENTRIES=0
-for i in $(seq 0 $((ENTRY_COUNT - 1))); do
+RAN_ENTRIES=0
+for i in $INDICES; do
     entry="$(jq -c ".[$i]" <<<"$MATRIX_JSON")"
+    RAN_ENTRIES=$((RAN_ENTRIES + 1))
     # Never let one entry abort the rest of the matrix — but count failures so
     # the build still goes red at the end.
     run_entry "$entry" || { FAILED_ENTRIES=$((FAILED_ENTRIES + 1)); echo "WARNING: entry index $i failed" >&2; }
 done
 
 if [[ "$FAILED_ENTRIES" -gt 0 ]]; then
-    echo "babystand: $FAILED_ENTRIES of $ENTRY_COUNT matrix entries failed" >&2
+    echo "babystand: $FAILED_ENTRIES of $RAN_ENTRIES matrix entries failed" >&2
     exit 1
 fi

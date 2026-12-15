@@ -2,8 +2,15 @@
 
 set -euo pipefail
 
-# Build an image for the toolchain and load it into the local image store.
 if [ "${BUILDKITE_STEP_KEY:-}" == "agent" ]; then
+    # The step starts as a single job; that first job grows it to one parallel
+    # job per evals.yaml matrix entry. Parallelism can only be changed while
+    # the step is running, so this happens here rather than in an earlier step.
+    if [ "${BUILDKITE_PARALLEL_JOB:-0}" == "0" ] && [ "${BUILDKITE_PARALLEL_JOB_COUNT:-1}" == "1" ]; then
+        ./evals/scripts/size-matrix.sh
+    fi
+
+    # Build an image for the toolchain and load it into the local image store.
     docker build \
 	-f evals/Dockerfile \
         --load \

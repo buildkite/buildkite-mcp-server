@@ -1,4 +1,6 @@
-# Eval matrix — babystand.sh executes each entry, in order.
+# Eval matrix. In CI each entry runs as its own parallel job (the agent step's
+# first job sets its parallelism to the entry count; job N runs entry N).
+# Locally, babystand.sh runs every entry sequentially, in order.
 #
 # Per entry:
 #   id            Stable key. Namespaces run artifacts (runs/<id>/) and per-entry

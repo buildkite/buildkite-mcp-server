@@ -5,12 +5,17 @@
 # Looks up the latest failed main-branch build of the
 # program-status-eval-fixtures pipeline, which a weekly schedule rebuilds so a
 # fresh build always sits inside the program-status retention window. The
-# build is pinned for the whole babystand.sh run (keyed by DATETIME), so every
-# entry in that run, including both arms of a paired eval, diagnoses the same
-# build even if a scheduled build finishes between entries. Then appends
+# build is pinned so every entry, including both arms of a paired eval,
+# diagnoses the same build even if a scheduled build finishes between entries.
+# Then appends
 #   JOB_URL=<build web_url>#<job id>
 # to $SCENARIO_VARS_FILE for the job with the given step key whose state is
 # failed or timed_out.
+#
+# Pin modes:
+#   CI (BUILDKITE_JOB_ID set and buildkite-agent on PATH): each entry runs in
+#     its own Buildkite job, so the pin is build meta-data, shared build-wide.
+#   Local: a file in $TMPDIR keyed by DATETIME, shared by one babystand.sh run.
 #
 # Reads ORG_SLUG, DATETIME and SCENARIO_VARS_FILE (exported by babystand.sh
 # for scenario.setup) and the ambient BUILDKITE_API_TOKEN.
@@ -26,20 +31,53 @@ STEP_KEY="${1:-}"
 : "${ORG_SLUG:?}" "${DATETIME:?}" "${SCENARIO_VARS_FILE:?}"
 
 PIN="${TMPDIR:-/tmp}/$PIPELINE-$ORG_SLUG-$DATETIME.json"
-if [[ ! -s "$PIN" ]]; then
-    URL="https://api.buildkite.com/v2/organizations/$ORG_SLUG/pipelines/$PIPELINE/builds?branch=main&state=failed&per_page=1"
-    BUILDS="$(curl -fsS --max-time 30 -H "Authorization: Bearer $BUILDKITE_API_TOKEN" "$URL")" \
-        || fail "request failed: $URL"
+CI_MODE=false
+if [[ -n "${BUILDKITE_JOB_ID:-}" ]] && command -v buildkite-agent >/dev/null 2>&1; then
+    CI_MODE=true
+    KEY="eval-fixture-pin:$PIPELINE:$ORG_SLUG"
+fi
+
+# Write then rename, so a failed write never leaves a partial pin behind.
+write_pin() {
+    local tmp
+    tmp="$(mktemp "$PIN.XXXXXX")"
+    printf '%s\n' "$1" > "$tmp"
+    mv "$tmp" "$PIN"
+}
+
+resolve_build() {
+    local url builds
+    url="https://api.buildkite.com/v2/organizations/$ORG_SLUG/pipelines/$PIPELINE/builds?branch=main&state=failed&per_page=1"
+    builds="$(curl -fsS --max-time 30 -H "Authorization: Bearer $BUILDKITE_API_TOKEN" "$url")" \
+        || fail "request failed: $url"
     # Program status is kept for 30 days: an older build (e.g. the schedule
     # stopped) would leave the program_status arm with nothing to read.
     BUILD="$(jq -c '.[0] // empty | select(.web_url != null and .finished_at != null
-        and (.finished_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) > now - 30 * 86400)' <<<"$BUILDS")" \
-        || fail "unexpected response from $URL"
-    [[ -n "$BUILD" ]] || fail "no failed build finished in the last 30 days: $URL"
-    # Write then rename, so a failed write never leaves a partial pin behind.
-    TMP="$(mktemp "$PIN.XXXXXX")"
-    printf '%s\n' "$BUILD" > "$TMP"
-    mv "$TMP" "$PIN"
+        and (.finished_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) > now - 30 * 86400)' <<<"$builds")" \
+        || fail "unexpected response from $url"
+    [[ -n "$BUILD" ]] || fail "no failed build finished in the last 30 days: $url"
+}
+
+if [[ "$CI_MODE" == true ]]; then
+    if buildkite-agent meta-data exists "$KEY"; then
+        BUILD="$(buildkite-agent meta-data get "$KEY")" || fail "cannot read build meta-data '$KEY'"
+        jq -e '.web_url | type == "string"' <<<"$BUILD" >/dev/null 2>&1 \
+            || fail "build meta-data '$KEY' is not a valid pin"
+    else
+        # Parallel jobs start within seconds, so two may both miss the key and
+        # each resolve and set it. They get the same latest failed build unless
+        # a fixture build finishes in that window. Accepted, no locking: the
+        # last set wins in meta-data, but each job uses what it resolved.
+        resolve_build
+        BUILD="$(jq -c '{number, web_url, finished_at,
+            jobs: [.jobs[]? | {id, step_key, state, retried}]}' <<<"$BUILD")" \
+            || fail "cannot trim build JSON"
+        buildkite-agent meta-data set "$KEY" "$BUILD" || fail "cannot set build meta-data '$KEY'"
+    fi
+    write_pin "$BUILD"
+elif [[ ! -s "$PIN" ]]; then
+    resolve_build
+    write_pin "$BUILD"
 fi
 
 JOB_URL="$(jq -r --arg key "$STEP_KEY" '
