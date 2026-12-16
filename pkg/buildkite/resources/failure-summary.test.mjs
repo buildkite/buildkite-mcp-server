@@ -99,6 +99,8 @@ test('annotation text', async t => {
     'ends a quoted fence with the quote': ['> ```\n> <b>\nout <b>x</b>', '> ```\n> <b>\nout x'],
     'treats backticks in an HTML block as text': ["<pre>undefined method `foo'\n<b>undefined method `bar'</b></pre>", "undefined method `foo'\nundefined method `bar'"],
     'separates table cells and rows': ['<tr><td>a_spec.rb</td><td>failed</td></tr><tr><td>b_spec.rb</td></tr>', 'a_spec.rb\tfailed\nb_spec.rb'],
+    'keeps the cells of a row on one line': ['<table>\n  <tr>\n    <th>Test</th>\n    <th>\n      Result\n    </th>\n  </tr>\n  <tr>\n    <td><p>a_spec.rb</p></td>\n    <td>failed &amp; slow</td>\n  </tr>\n</table>\nEnd', 'Test\tResult\na_spec.rb\tfailed & slow\nEnd'],
+    'keeps the place of an empty cell': ['<tr><td>a</td><td></td><td>c</td></tr>', 'a\t\tc'],
     'separates list items and lines': ['one<br>two<li>x</li><li>y</li>', 'one\ntwo\nx\ny'],
     'removes a closed comment': ['a <!-- x\n<b> --> b', 'a  b'],
     'keeps text after an unclosed comment': ['bad <!-- token\n\n> Failed: a_spec.rb', 'bad <!-- token\n\n> Failed: a_spec.rb'],
@@ -110,7 +112,7 @@ test('annotation text', async t => {
 });
 
 test('repeated malformed text stays fast', {timeout: 20_000}, () => {
-  for (const text of ['<a', '<a b="', '<!--', '<!-- a --', '`', '`` ` ', '``` ', '<a@', '&', '\r', ' ', '> ', '\x1b]', '\x1bP', '\x9d']) {
+  for (const text of ['<a', '<a b="', '<!--', '<!-- a --', '`', '`` ` ', '``` ', '<a@', '<td>', '<td>\n ', '<tr><td>a', '&', '\r', ' ', '> ', '\x1b]', '\x1bP', '\x9d']) {
     annotationText(text.repeat(50_000));
   }
 });
@@ -134,6 +136,21 @@ test('jobs are grouped by effect', async () => {
   for (const text of ['Problem jobs (1)', 'Soft-failed (1)', 'Never ran (1)']) {
     assert.ok(main.textContent.includes(text), `missing ${text}`);
   }
+});
+
+test('a shortened annotation keeps its text and shows a note', async () => {
+  const note = 'This annotation is shortened. Open the build to see all of it.';
+  const build = {number: 7, state: 'failed', web_url: 'https://example.com/build'};
+  const show = annotation => open(toolResult(summary([], {build, annotations: [{context: 'lint', ...annotation}]})), {host: {openLinks: {}}});
+
+  const {main} = await show({body: '<p>first failure</p>\n<a hre…', body_truncated: true});
+  assert.ok(main.find('p', 'first failure\n…'));
+  assert.ok(main.find('p', note));
+  assert.ok(main.find('article', `lint\nfirst failure\n…\n${note}\nOpen build ↗`));
+
+  const complete = await show({body: 'first failure'});
+  assert.ok(complete.main.find('p', 'first failure'));
+  assert.equal(complete.main.find('p', note), undefined);
 });
 
 test('retry needs confirmation', async () => {
