@@ -373,6 +373,19 @@ func newToolDef[In, Out any](toolFunc func() (mcp.Tool, mcp.ToolHandlerFor[In, O
 	}
 }
 
+// withApp registers the HTML resource only on servers that enable this tool.
+func (td ToolDefinition) withApp(uri, name, html string) ToolDefinition {
+	register := td.Register
+	td.Register = func(s *mcp.Server) {
+		register(s)
+		const mime = "text/html;profile=mcp-app"
+		s.AddResource(&mcp.Resource{URI: uri, Name: name, MIMEType: mime}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: mime, Text: html}}}, nil
+		})
+	}
+	return td
+}
+
 // CreateBuiltinToolsets creates the default toolsets with all available tools.
 // Tool functions retrieve their dependencies from the request context at call time.
 func CreateBuiltinToolsets() map[string]Toolset {
@@ -390,7 +403,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.CreateClusterToken),
 				newToolDef(buildkite.UpdateClusterToken),
 				newToolDef(buildkite.GetClusterQueue),
-				newToolDef(buildkite.GetClusterQueueInsights),
+				newToolDef(buildkite.GetClusterQueueInsights).withApp(buildkite.QueueInsightsAppURI, "Queue Insights", buildkite.QueueInsightsHTML),
 				newToolDef(buildkite.ListClusterQueues),
 				newToolDef(buildkite.CreateClusterQueue),
 				newToolDef(buildkite.UpdateClusterQueue),

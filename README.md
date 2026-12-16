@@ -40,6 +40,8 @@ By default, it returns current agent and job counts plus recent completions and 
 
 Each include works independently. `time_period` accepts `1h` (the default), `24h` or `7d`; it requires `history` or `history_comparison` and does not affect `hourly_changes`. The API validates options and access.
 
+Hosts that support MCP Apps can display interactive charts for `history` and `history_comparison`. Set `view` to `activity` (the default) or `wait_times` to choose the initial tab. You can switch tabs without another request. For a `1h` comparison, the charts show both hours together. All hosts receive the same JSON text.
+
 Current counts are snapshots; history counts use the last value per bucket; hourly averages can be fractional. Responses retain null values, timestamps, coverage and limitations. Null means unavailable, not zero. Check these fields before interpreting changes.
 
 ## Reading job diagnostics

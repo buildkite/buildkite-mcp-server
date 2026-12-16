@@ -7,6 +7,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const QueueInsightsAppURI = "ui://buildkite/queue-insights.html"
+
+//go:embed resources/queue-insights.html
+var QueueInsightsHTML string
+
 //go:embed resources/*.md
 var resourcesFS embed.FS
 
