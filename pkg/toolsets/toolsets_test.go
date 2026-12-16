@@ -888,6 +888,35 @@ func TestOptInToolsetsAreLeftOutOfAll(t *testing.T) {
 	require.NotContains(t, AllToolsets(), ToolsetProgramStatus)
 }
 
+func TestAgentTrustPoliciesInClusters(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+	for _, readOnly := range []bool{false, true} {
+		var names []string
+		for _, tool := range registry.GetEnabledTools([]string{ToolsetClusters}, readOnly) {
+			if !strings.Contains(tool.Tool.Name, "agent_trust_polic") {
+				continue
+			}
+
+			names = append(names, tool.Tool.Name)
+			require.False(t, tool.IsMinimumAccess())
+			if tool.IsReadOnly() {
+				require.Equal(t, []string{"read_clusters"}, tool.RequiredScopes)
+			} else {
+				require.Equal(t, []string{"write_clusters"}, tool.RequiredScopes)
+				require.Equal(t, new(tool.Tool.Name == "update_agent_trust_policy"), tool.Tool.Annotations.DestructiveHint)
+			}
+		}
+
+		want := []string{"list_agent_trust_policies", "get_agent_trust_policy"}
+		if !readOnly {
+			want = append(want, "create_agent_trust_policy", "update_agent_trust_policy")
+		}
+
+		require.ElementsMatch(t, want, names)
+	}
+}
+
 func TestToolsetExclusions(t *testing.T) {
 	registry := NewToolsetRegistry()
 	registry.RegisterToolsets(CreateBuiltinToolsets())
@@ -1371,7 +1400,8 @@ var stringArgumentsOutsideRequestPaths = []string{
 	"created_to", "creator", "cronline", "default_branch", "description",
 	"detail_level", "emoji", "expires_at", "finished_from", "from", "group_key", "hostname",
 	"include", "key", "label", "labels", "max_timestamp", "message",
-	"min_timestamp", "name", "note", "oidc_policy", "order", "owners", "pattern",
+	"min_timestamp", "name", "note", "oidc_claim_conditions", "oidc_issuer",
+	"oidc_policy", "oidc_subject", "order", "owners", "pattern",
 	"period", "policy", "query", "repository", "repository_url",
 	"retry_agent_affinity", "scope", "scope_name", "sort", "sort_by", "state",
 	"step_key", "style", "tags", "time_period", "to", "value", "version",

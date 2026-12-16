@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/alecthomas/kong v1.16.1
 	github.com/apache/arrow-go/v18 v18.6.0
-	github.com/buildkite/go-buildkite/v5 v5.38.1-0.20261209230534-76d393b2bd6b
+	github.com/buildkite/go-buildkite/v5 v5.38.1-0.20261214012256-bdc1d7ec8006
 	github.com/google/jsonschema-go v0.4.3
 	github.com/mattn/go-isatty v0.0.24
 	github.com/microcosm-cc/bluemonday v1.0.27
