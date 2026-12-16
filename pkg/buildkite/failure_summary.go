@@ -1851,6 +1851,10 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 			attribute.Int("artifact_count", artifactCount),
 		)
 
-		return mcpTextResultWithByteLimit(span, &result, contentLimit)
+		response, output, err := mcpTextResultWithByteLimit(span, &result, contentLimit)
+		if err == nil && !response.IsError {
+			response.Meta = mcp.Meta{"ui_capabilities": deps.FailureSummary.UICapabilities}
+		}
+		return response, output, err
 	}, requiredScopes
 }

@@ -34,6 +34,8 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 		wantCalls int32
 	}{
 		{name: "default all", apiStatus: http.StatusOK},
+		{name: "read only", options: []ToolsetOption{WithReadOnly(true)}, apiStatus: http.StatusOK},
+		{name: "summary only", options: []ToolsetOption{WithToolsets("investigations")}, apiStatus: http.StatusOK},
 		{name: "explicitly disabled", options: []ToolsetOption{WithToolsets("all", "program_status"), WithDisabledToolsets("program_status")}, apiStatus: http.StatusOK},
 		{name: "enabled but endpoint returns not found", options: []ToolsetOption{WithToolsets("all", "program_status")}, apiStatus: http.StatusNotFound, wantCalls: 4},
 		{name: "enabled with failure record", options: []ToolsetOption{WithToolsets("all", "program_status")}, apiStatus: http.StatusOK, wantCalls: 4},
@@ -83,6 +85,17 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			require.Equal(t, tt.wantCalls, calls.Load())
+			require.Nil(t, result.StructuredContent)
+			want := map[string]any{"ask_to_fix": true}
+			tools, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			for _, tool := range tools.Tools {
+				switch tool.Name {
+				case "retry_job", "tail_logs", "get_job_error_tail":
+					want[tool.Name] = true
+				}
+			}
+			require.Equal(t, want, result.Meta["ui_capabilities"])
 			output := result.Content[0].(*mcp.TextContent).Text
 			if tt.wantCalls == 0 {
 				require.NotContains(t, session.InitializeResult().Instructions, "get_job_error_tail")
