@@ -36,6 +36,11 @@ steps:
       plugins:
         - mise#v1.1.5: ~
 
+    - name: ":node: widget test"
+      command: make test-widget
+      plugins:
+        - mise#v1.1.5: ~
+
     - name: ":abacus: tool token report"
       # Ceiling is in estimated tokens (bytes / 3.6); ~1850 estimated is ~2300 Claude tokens.
       command: |

@@ -380,7 +380,10 @@ func (td ToolDefinition) withApp(uri, name, html string) ToolDefinition {
 		register(s)
 		const mime = "text/html;profile=mcp-app"
 		s.AddResource(&mcp.Resource{URI: uri, Name: name, MIMEType: mime}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: mime, Text: html}}}, nil
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+				URI: uri, MIMEType: mime, Text: html,
+				Meta: mcp.Meta{"ui": map[string]any{"csp": map[string]any{}, "prefersBorder": true}},
+			}}}, nil
 		})
 	}
 	return td
@@ -562,7 +565,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 			Name:        "Build Investigations",
 			Description: "Cross-domain tools for diagnosing failures and comparing builds",
 			Tools: []ToolDefinition{
-				newToolDef(buildkite.GetBuildFailureSummary),
+				newToolDef(buildkite.GetBuildFailureSummary).withApp(buildkite.FailureSummaryAppURI, "Build Failure Summary", buildkite.FailureSummaryHTML),
 				newToolDef(buildkite.CompareBuilds),
 			},
 		},
