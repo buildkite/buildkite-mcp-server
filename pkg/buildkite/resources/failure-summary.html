@@ -89,19 +89,24 @@
     }
   }
 
-  // Consume control strings up to BEL, ST or end of input, even when malformed.
-  const controls = /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+  // Remove a control string only when it ends on its own line, so an unfinished
+  // one cannot hide the text after it. C1 characters are dropped on their own:
+  // in UTF-8 text they come from mis-encoded quotes and emoji, not terminals.
+  const controls = /\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b\n]*\x1b\\|\x1b\[([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
   // Overwritten progress output reads better as separate lines.
   const lines = value => String(value ?? '').replace(/\r+\n?/g, '\n');
   const clean = value => lines(value).replace(controls, '');
 
   // Markdown autolinks such as <https://example.com> and <me@example.com>.
   const autolinks = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@"'=\/]+@[^\s<>@]+)>/gi;
-  // Match only well-formed tags, so text such as <User id: 1> survives. No tag
+  // Match only well-formed tags, so text such as <User id: 1> survives. Names
+  // are checked below, so <nil> and Vec<String> survive too. No tag
   // match crosses another '<', so incomplete tags cost one scan.
   const tags = /<!--[\s\S]*?(?:-->|$)|<[!?][^<>]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
   const blockNames = 'article|blockquote|dd|details|div|dl|dt|footer|h[1-6]|header|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
   const blockTag = new RegExp(`^(?:br|${blockNames})$`, 'i');
+  const inlineNames = 'a|abbr|b|bdi|bdo|big|button|caption|center|cite|code|col|colgroup|del|dfn|em|figcaption|figure|font|i|iframe|img|input|ins|kbd|label|link|main|mark|meta|nav|path|picture|q|s|samp|script|small|source|span|strike|strong|style|sub|sup|svg|time|tt|u|var|video|wbr';
+  const htmlTag = new RegExp(`^(?:br|${blockNames}|${inlineNames})$`, 'i');
   const htmlStart = new RegExp(`^ {0,3}</?(?:${blockNames})(?=[\\s/>]|$)`, 'i');
   const listItem = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]/;
   const fenceStart = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})/;
@@ -180,7 +185,8 @@
     flush();
 
     const pieces = text.slice(0, -1).replace(autolinks, '$1').replace(tags, (tag, name) => {
-      if (/^<\/t[dh]/i.test(tag)) return '\t';
+      if (name && !htmlTag.test(name)) return tag;
+      if (/^<\/t[dh]\b/i.test(tag)) return '\t';
       return name && blockTag.test(name) && !/^t[dh]$/i.test(name) ? '\x01' : '';
     }).split('\x01');
     // Blocks start on their own line, without the blank lines of HTML source.

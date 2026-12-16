@@ -229,10 +229,16 @@ func isIdentifierKey(key string) bool {
 	return key == "id" || strings.HasSuffix(key, "_id") || key == "test_suite_slug"
 }
 
+// isUnshortenedKey reports whether limitJSONValue must keep a key's value whole.
+// Clients compare states exactly, so a shortened state such as "ti…" misleads.
+func isUnshortenedKey(key string) bool {
+	return key == "state" || isIdentifierKey(key)
+}
+
 func limitJSONValue(value any, stringLimit int, context string) (any, bool) {
 	switch value := value.(type) {
 	case string:
-		if isIdentifierKey(context) {
+		if isUnshortenedKey(context) {
 			return value, false
 		}
 		limited, truncated := truncateUTF8Bytes(value, stringLimit)

@@ -318,3 +318,19 @@ func TestMarshalSanitizedJSONKeepsFailureSummaryPlainText(t *testing.T) {
 	require.Equal(t, text, job.FailedTests[0].Name)
 	require.Equal(t, text, job.FailedTests[0].FailureReason)
 }
+
+func TestLimitSanitizedJSONPayloadKeepsStates(t *testing.T) {
+	payload := []byte(`{"build":{"state":"failing"},"jobs":[{"id":"job-1","state":"waiting_failed","name":"` + strings.Repeat("n", 200) + `"}]}`)
+	floor, err := payloadStructureBytes(payload, 0)
+	require.NoError(t, err)
+
+	limited, err := limitSanitizedJSONPayload(payload, floor)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(limited), floor)
+	var summary BuildFailureSummary
+	require.NoError(t, json.Unmarshal(limited, &summary))
+	require.Equal(t, "failing", summary.Build.State)
+	require.Equal(t, "waiting_failed", summary.Jobs[0].State)
+	require.Empty(t, summary.Jobs[0].Name)
+	require.True(t, summary.ContentTruncated)
+}
