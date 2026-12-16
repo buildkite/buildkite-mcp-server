@@ -78,8 +78,8 @@ github.com/buildkite/go-buildkite/v5 v5.38.1-0.20261209230534-76d393b2bd6b h1:8D
 github.com/buildkite/go-buildkite/v5 v5.38.1-0.20261209230534-76d393b2bd6b/go.mod h1:a5uCFNQjMFxT7g4H4NDId+DRkfYBo+CqvryoDZRppPk=
 github.com/buildkite/roko v1.4.0 h1:DxixoCdpNqxu4/1lXrXbfsKbJSd7r1qoxtef/TT2J80=
 github.com/buildkite/roko v1.4.0/go.mod h1:0vbODqUFEcVf4v2xVXRfZZRsqJVsCCHTG/TBRByGK4E=
-github.com/buildkite/skills v0.1.0 h1:91Gnj29g3ajYyHLe4wiaXcytSxHFwBDf4prFAJ+jLqc=
-github.com/buildkite/skills v0.1.0/go.mod h1:1UoItQfc+jG2/mbzyxl4iMknH88Ewkc1YyGc5GdgJ3c=
+github.com/buildkite/skills v0.1.1 h1:SCh/SGDvRQ+g95CdLDZW6AOEymwH7CPnVE2PSOlF0hA=
+github.com/buildkite/skills v0.1.1/go.mod h1:1UoItQfc+jG2/mbzyxl4iMknH88Ewkc1YyGc5GdgJ3c=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
