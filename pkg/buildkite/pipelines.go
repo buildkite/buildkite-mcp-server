@@ -112,10 +112,8 @@ func ListPipelines() (mcp.Tool, mcp.ToolHandlerFor[ListPipelinesArgs, any], []st
 
 		deps := DepsFromContext(ctx)
 		pipelines, resp, err := deps.PipelinesClient.List(ctx, args.OrgSlug, &buildkite.PipelineListOptions{
-			ListOptions: buildkite.ListOptions{
-				Page:    args.Page,
-				PerPage: args.PerPage,
-			},
+			Page:       args.Page,
+			PerPage:    args.PerPage,
 			Name:       args.Name,
 			Repository: args.Repository,
 		})

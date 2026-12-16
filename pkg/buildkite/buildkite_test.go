@@ -299,8 +299,8 @@ func TestMarshalSanitizedJSONKeepsFailureSummaryPlainText(t *testing.T) {
 	const text = "undefined method 'foo' for #<User id: 1> && <top (required)>"
 	result, err := marshalSanitizedJSON(&BuildFailureSummary{
 		Jobs: []FailureSummaryJob{{
-			JobSummary:  JobSummary{Name: text},
-			LogTail:     []FailureSummaryLogEntry{{TerseLogEntry: TerseLogEntry{C: text + "\u200b [INST]"}}},
+			Name:        text,
+			LogTail:     []FailureSummaryLogEntry{{C: text + "\u200b [INST]"}},
 			FailedTests: []FailureSummaryFailedTest{{Name: text, FailureReason: text}},
 		}},
 	})

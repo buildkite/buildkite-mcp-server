@@ -437,15 +437,15 @@ func TestLimitFailureSummaryCollectionsDropsArtifactsBeforeAnnotations(t *testin
 	annotations := make([]FailureSummaryAnnotation, 3)
 	for i := range annotations {
 		annotations[i] = FailureSummaryAnnotation{
-			AnnotationSummary: AnnotationSummary{ID: fmt.Sprintf("annotation-%d", i), Style: "error"},
-			Body:              "failure",
+			ID: fmt.Sprintf("annotation-%d", i), Style: "error",
+			Body: "failure",
 		}
 	}
 	result := BuildFailureSummary{
 		Build: BuildFailureSummaryBuild{BuildSummary: BuildSummary{Number: 1, State: "failed"}},
 		Jobs: []FailureSummaryJob{{
-			JobSummary: JobSummary{ID: "job-failed", State: "failed"},
-			Artifacts:  failureSummaryArtifacts(failureSummaryTestArtifacts("job-failed", maxFailureSummaryArtifacts)),
+			ID: "job-failed", State: "failed",
+			Artifacts: failureSummaryArtifacts(failureSummaryTestArtifacts("job-failed", maxFailureSummaryArtifacts)),
 		}},
 		Annotations: annotations,
 	}

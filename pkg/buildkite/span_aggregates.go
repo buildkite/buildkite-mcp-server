@@ -133,10 +133,8 @@ func ListSpanAggregateNames() (mcp.Tool, mcp.ToolHandlerFor[ListSpanAggregateNam
 
 			deps := DepsFromContext(ctx)
 			names, _, err := deps.SpanAggregatesClient.ListNamesBySuite(ctx, args.OrgSlug, args.TestSuiteSlug, args.ScopeName, &buildkite.SpanAggregateSuiteNamesListOptions{
-				SpanAggregateNamesListOptions: buildkite.SpanAggregateNamesListOptions{
-					Sort:  args.Sort,
-					Limit: args.Limit,
-				},
+				Sort:   args.Sort,
+				Limit:  args.Limit,
 				Period: args.Period,
 			})
 			if err != nil {

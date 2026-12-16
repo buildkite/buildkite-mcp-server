@@ -393,9 +393,9 @@ func loadFailureAnnotations(ctx context.Context, client AnnotationsClient, args 
 
 	for pagesScanned := range failureSummaryAnnotationScanPages {
 		annotations, response, err := client.ListByBuild(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, &buildkite.AnnotationListOptions{
-			ListOptions: buildkite.ListOptions{Page: page, PerPage: failureSummaryAnnotationPageSize},
-			Scope:       "all",
-			BodyFormat:  annotationBodyFormatRaw,
+			Page: page, PerPage: failureSummaryAnnotationPageSize,
+			Scope:      "all",
+			BodyFormat: annotationBodyFormatRaw,
 		})
 		if err != nil {
 			if isBuildkiteUnauthorized(err) {
@@ -512,7 +512,7 @@ func loadFailureArtifacts(ctx context.Context, client ArtifactsClient, args GetB
 			// Fetch a full page, not just limit, so ranking can lift a useful
 			// artifact uploaded after the job's first few.
 			artifacts, response, err := client.ListByJob(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, sourceJobs[index].ID, &buildkite.ArtifactListOptions{
-				ListOptions: buildkite.ListOptions{Page: 1, PerPage: failureSummaryArtifactPageSize},
+				Page: 1, PerPage: failureSummaryArtifactPageSize,
 			})
 			fetched[index] = jobArtifacts{
 				artifacts: artifacts,
@@ -852,9 +852,9 @@ func loadFailureJobTests(ctx context.Context, deps ToolDependencies, args GetBui
 			// its failure as a soft fail that cannot fail the build, so it is
 			// never a failure cause. The result tag alone would keep it.
 			tests, response, err := deps.BuildTestsClient.List(ctx, args.OrgSlug, build.ID, &buildkite.BuildTestsListOptions{
-				ListOptions: buildkite.ListOptions{Page: 1, PerPage: maxTests},
-				State:       "enabled",
-				Tags:        fmt.Sprintf("build.job_id:%s,result:^failed", anchor.job.ID),
+				Page: 1, PerPage: maxTests,
+				State: "enabled",
+				Tags:  fmt.Sprintf("build.job_id:%s,result:^failed", anchor.job.ID),
 			})
 			if err != nil {
 				anchor.err = err
@@ -1695,10 +1695,8 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 		)
 
 		build, buildResponse, err := deps.BuildsClient.Get(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, &buildkite.BuildGetOptions{
-			BuildsListOptions: buildkite.BuildsListOptions{
-				ExcludeJobs:     true,
-				ExcludePipeline: true,
-			},
+			ExcludeJobs:       true,
+			ExcludePipeline:   true,
 			IncludeTestEngine: true,
 		})
 		if err != nil {
