@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Build failure summary</title>
+<style>
+  :root {
+    --bk-own-surface:#fff; --bk-own-ink:#140d30; --bk-own-ink-2:#706b8e;
+    --bk-green:#009052; --bk-violet-3:#7f3ffc; --bk-violet-4:#5d09c7; --red:#bc2948;
+    --bk-surface:var(--color-background-primary,var(--bk-own-surface));
+    --bk-ink:var(--color-text-primary,var(--bk-own-ink));
+    --bk-ink-2:var(--color-text-secondary,var(--bk-own-ink-2));
+    --bk-grid:color-mix(in srgb,var(--bk-ink) 12%,var(--bk-surface));
+    font:14px/1.5 var(--font-sans,system-ui,sans-serif);
+    background:var(--bk-surface); color:var(--bk-ink); overflow-wrap:anywhere;
+  }
+  :root[data-theme=dark] {
+    --bk-own-surface:#020618; --bk-own-ink:#fdfdff; --bk-own-ink-2:#9e9abb;
+    --bk-green:#00b368; --bk-violet-3:#9f83fe; --bk-violet-4:#d2caff; --red:#ff8596;
+  }
+  body { margin:0 }
+  main { padding:clamp(12px,3vw,22px) }
+  h1,h2,p,pre { margin:0 }
+  h1 { font-size:20px; letter-spacing:-.5px }
+  h2 { font-size:15px; margin:20px 0 10px }
+  p,.muted { color:var(--bk-ink-2); font-size:13px; white-space:pre-wrap }
+  .row,summary,footer,nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+  .grow { flex:1; min-width:80px }
+  .badge { font-size:12px; font-weight:600; border-radius:6px; padding:2px 8px; background:color-mix(in srgb,currentColor 10%,transparent) }
+  .bad { color:var(--red) }
+  .good { color:var(--bk-green) }
+  .other { color:var(--bk-ink-2) }
+  .active { color:var(--bk-violet-3) }
+  .bar { display:flex; overflow:hidden; border-radius:4px; height:8px; margin:18px 0 7px; gap:2px }
+  .bar span,.dot { background:currentColor }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px }
+  .legend { gap:4px 16px; font-size:12px }
+  details,article { border:1px solid var(--bk-grid); border-radius:10px; margin-top:9px }
+  summary,article,.panel,footer,.group { padding:12px 14px }
+  summary,button { cursor:pointer }
+  summary { list-style:none; font-weight:600 }
+  summary::-webkit-details-marker { display:none }
+  summary:before { content:''; width:6px; height:6px; border:solid var(--bk-ink-2); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); margin-right:5px }
+  details[open]>summary:before { transform:rotate(45deg) }
+  summary:hover,button:hover { background:color-mix(in srgb,var(--bk-ink) 5%,transparent) }
+  button { font:inherit; font-size:13px; font-weight:550; color:inherit; background:none; border:1px solid var(--bk-grid); padding:6px 11px; border-radius:7px; overflow-wrap:anywhere }
+  button:disabled { opacity:.65; cursor:default }
+  .link,nav button { border:0; padding:5px 0; color:var(--bk-violet-4) }
+  nav { gap:14px; padding:0 14px; border-bottom:1px solid var(--bk-grid) }
+  nav button { color:var(--bk-ink-2); border-radius:0; border-bottom:2px solid transparent }
+  nav [aria-pressed=true] { color:var(--bk-violet-4); border-color:var(--bk-violet-3) }
+  .panel { max-height:340px; overflow:auto }
+  .panel>*+*,article p { margin-top:6px }
+  pre { font:12px/1.6 var(--font-mono,ui-monospace,monospace); background:#140d30; color:#fdfdff; padding:12px; white-space:pre-wrap; border-radius:7px }
+  footer { border-top:1px solid var(--bk-grid); justify-content:flex-end }
+  .primary { background:var(--bk-violet-4); color:var(--bk-surface) }
+  .primary:hover { background:var(--bk-violet-3) }
+  .group { padding-top:0 }
+  article { border-left:3px solid var(--bk-violet-3) }
+  .notice { margin-top:10px }
+</style>
+<main>Loading build summary…</main>
+<script>
+  const main = document.querySelector('main');
+  const send = message => parent.postMessage({jsonrpc:'2.0', ...message}, '*');
+  const pending = new Map();
+  let nextId = 1, input = {}, host = {}, context = {};
+
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, {resolve, reject});
+      send({id, method, params});
+    });
+  }
+
+  function theme(changes) {
+    context = {...context, ...changes};
+    const root = document.documentElement;
+    root.dataset.theme = context.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const vars = context.styles?.variables ?? {};
+    const colors = vars['--color-background-primary'] && vars['--color-text-primary'];
+    for (const name of ['--color-background-primary','--color-text-primary','--color-text-secondary','--font-sans','--font-mono']) {
+      if (vars[name] && (colors || name.startsWith('--font'))) root.style.setProperty(name, vars[name]);
+      else root.style.removeProperty(name);
+    }
+  }
+
+  // Consume control strings up to BEL, ST or end of input, even when malformed.
+  const controls = /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+  // Logs are plain text. Keep literal types and backtrace markers such as <top>.
+  // Tag matches cannot cross another '<', so incomplete tags cost one scan.
+  const clean = value => String(value ?? '').replace(controls, '').replace(/<\/?[a-zA-Z!?][^<>]*>/g, '');
+  const palette = ['#918da6','#ff889d','#62e7a8','#ffda82','#94bbff','#d2aaff','#78e6ed','#fff'];
+
+  function logText(pre, value) {
+    let color = '', start = 0;
+    pre.replaceChildren();
+    function write(text) {
+      if (!text) return;
+      const span = document.createElement('span');
+      span.style.color = color;
+      span.textContent = text;
+      pre.append(span);
+    }
+    for (const match of value.matchAll(controls)) {
+      write(value.slice(start, match.index));
+      start = match.index + match[0].length;
+      if (match[2] !== 'm') continue;
+      const codes = match[1].split(';').map(Number);
+      for (let i = 0; i < codes.length; i++) {
+        const code = codes[i];
+        if (code === 38 || code === 48 || code === 58) {
+          // Indexed and RGB components can themselves look like SGR commands.
+          if (codes[i+1] === 5) i += 2;
+          else if (codes[i+1] === 2) i += 4;
+          else break;
+        } else if (code === 0 || code === 39) color = '';
+        else if (code >= 30 && code <= 37) color = palette[code-30];
+        else if (code >= 90 && code <= 97) color = palette[code-90];
+      }
+    }
+    write(value.slice(start));
+  }
+
+  function add(parent, tag, text, cls = '') {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = clean(text);
+    parent.append(node);
+    return node;
+  }
+
+  function button(parent, label, run, cls) {
+    const node = add(parent, 'button', label, cls);
+    node.onclick = () => run(node);
+    return node;
+  }
+
+  function link(parent, label, url) {
+    if (!host.openLinks || !url || url.endsWith('…') || !URL.canParse(url) || new URL(url).protocol !== 'https:') return;
+    button(parent, label + ' ↗', async node => {
+      try { await request('ui/open-link', {url}); }
+      catch { node.textContent = 'Could not open link'; }
+    }, 'link');
+  }
+
+  function tone(state) {
+    if (state === 'passed') return 'good';
+    if (['failed','timed_out','expired','failing'].includes(state)) return 'bad';
+    if (['running','scheduled'].includes(state)) return 'active';
+    return 'other';
+  }
+
+  function header(build) {
+    const row = add(main, 'div', '', 'row');
+    add(row, 'h1', `${build.pipeline_slug || input.pipeline_slug || 'Build'} #${build.number}`);
+    add(row, 'span', build.state, 'badge ' + tone(build.state));
+    add(row, 'span', '', 'grow');
+    link(row, 'Open build', build.web_url);
+    add(main, 'p', [build.branch, build.commit?.slice(0,8), build.message?.split('\n')[0]].filter(Boolean).join('  ·  '));
+    const counts = build.job_state_counts;
+    const states = Object.entries(counts?.states ?? {}).filter(([,n]) => n > 0);
+    if (!states.length) return;
+    const bar = add(main, 'div', '', 'bar');
+    const legend = add(main, 'div', '', 'row legend');
+    add(legend, 'strong', `${counts.total} jobs`);
+    for (const [state, count] of states) {
+      add(bar, 'span', '', tone(state)).style.flexGrow = count;
+      const label = add(legend, 'span', `${count} ${state.replaceAll('_',' ')}`);
+      label.prepend(add(label, 'i', '', 'dot ' + tone(state)));
+    }
+  }
+
+  const callTool = (name, args) => request('tools/call', {name, arguments:args});
+
+  const entriesText = entries => (entries ?? []).map(entry => entry.c).join('\n');
+  function logs(panel, job, args, caps) {
+    if (job.state === 'expired') return add(panel, 'p', 'This job expired before it ran. No log is available.');
+    const pre = add(panel, 'pre');
+    logText(pre, entriesText(job.log_tail) || job.log_error || 'No log output in this snapshot.');
+    const status = add(panel, 'p', job.log_truncated || job.log_content_truncated ? 'Partial log' : '');
+    status.role = 'status';
+    const errorTail = caps.get_job_error_tail && (job.error_tail_available || !caps.tail_logs);
+    if (!args || !host.serverTools || !(errorTail || caps.tail_logs)) return;
+    button(panel, 'Load more logs', async node => {
+      node.disabled = true;
+      status.textContent = 'Loading…';
+      try {
+        const result = errorTail ? await callTool('get_job_error_tail', {...args, bytes:65536})
+                                 : await callTool('tail_logs', {...args, tail:500});
+        const data = JSON.parse(result.content[0].text);
+        const text = errorTail ? data.log?.content : entriesText(data.entries);
+        if (text) {
+          logText(pre, text);
+          panel.scrollTop = panel.scrollHeight;
+        }
+        status.textContent = text ? (errorTail ? 'Error log' : `Last ${data.entries.length} entries`) : 'No additional log output.';
+        node.remove();
+      } catch (error) {
+        status.textContent = clean(error.message);
+        node.disabled = false;
+      }
+    });
+  }
+
+  function tests(panel, job) {
+    for (const test of job.failed_tests ?? []) {
+      const row = add(panel, 'div', '', 'row');
+      add(row, 'strong', [test.scope, test.name || test.test_id].filter(Boolean).join(' '), 'grow');
+      link(row, 'Test Engine', test.web_url);
+      add(panel, 'p', test.location || test.file_name);
+      const lines = [test.failure_reason];
+      for (const detail of test.failure_expanded ?? []) lines.push(...(detail.expanded ?? []), ...(detail.backtrace ?? []));
+      if (lines.some(Boolean)) add(panel, 'pre', lines.filter(Boolean).join('\n'));
+      if (test.content_truncated || test.failure_detail_status) add(panel, 'p', 'Failure details are incomplete.');
+    }
+    if (job.failed_tests_hint) add(panel, 'p', job.failed_tests_hint);
+    else if (!job.failed_tests?.length) add(panel, 'p', 'No Test Engine failures in this snapshot. Check the log.');
+    if (job.failed_tests_truncated) add(panel, 'p', 'Some failed tests are not shown.');
+  }
+
+  function artifacts(panel, job) {
+    for (const file of job.artifacts ?? []) {
+      const row = add(panel, 'div', '', 'row');
+      add(row, 'code', file.path || file.id, 'grow');
+      if (file.file_size) add(row, 'span', `${file.file_size.toLocaleString()} bytes`, 'muted');
+    }
+    if (!job.artifacts?.length) add(panel, 'p', 'No artifacts in this snapshot.');
+    if (job.artifacts_truncated) add(panel, 'p', 'Some artifacts are not shown.');
+  }
+
+  function actions(card, job, args, caps) {
+    const retry = caps.retry_job && host.serverTools && ['failed','timed_out','canceled','expired'].includes(job.state);
+    const ask = caps.ask_to_fix && host.message?.text;
+    if (!args || !(retry || ask)) return;
+    const row = add(card, 'footer');
+    const status = add(row, 'p', '', 'grow');
+    status.role = 'status';
+    if (retry) {
+      const controls = add(row, 'div', '', 'row');
+      function reset() {
+        controls.replaceChildren();
+        button(controls, 'Retry job', () => {
+          status.textContent = 'Retry this job?';
+          controls.replaceChildren();
+          button(controls, 'Cancel', () => { status.textContent = ''; reset(); });
+          button(controls, 'Confirm retry', async () => {
+            controls.replaceChildren();
+            status.textContent = 'Requesting retry…';
+            try {
+              await callTool('retry_job', args);
+              status.textContent = 'Retry requested. This snapshot will not update.';
+            } catch (error) {
+              status.textContent = clean(error.message);
+              reset();
+            }
+          }, 'bad');
+        });
+      }
+      reset();
+    }
+    if (ask) button(row, 'Ask to fix', async node => {
+      node.disabled = true;
+      try {
+        const text = `Diagnose and fix the failure for this Buildkite job: ${JSON.stringify(args)}.`;
+        await request('ui/message', {role:'user', content:[{type:'text', text}]});
+        node.textContent = 'Request sent';
+      } catch (error) {
+        status.textContent = clean(error.message);
+        node.disabled = false;
+      }
+    }, 'primary');
+  }
+
+  function jobCard(parent, job, caps, open) {
+    const card = add(parent, 'details');
+    const title = add(card, 'summary');
+    add(title, 'span', job.name || job.step_key || job.id, 'grow');
+    if (job.exit_status != null) add(title, 'span', `Exit ${job.exit_status}`, 'muted');
+    add(title, 'span', job.state.replaceAll('_',' '), 'badge ' + tone(job.state));
+    card.open = open;
+    const args = input.org_slug && input.pipeline_slug && input.build_number && job.id ? {
+      org_slug:input.org_slug, pipeline_slug:input.pipeline_slug, build_number:input.build_number, job_id:job.id
+    } : null;
+    const nav = add(card, 'nav');
+    const tabs = [];
+    function select(index) {
+      tabs.forEach(({button, panel}, i) => {
+        button.setAttribute('aria-pressed', i === index);
+        panel.hidden = i !== index;
+      });
+    }
+    const labels = [`Tests (${job.failed_tests?.length ?? 0})`, 'Log tail', `Artifacts (${job.artifacts?.length ?? 0})`];
+    [tests, logs, artifacts].forEach((render, index) => {
+      const panel = add(card, 'div', '', 'panel');
+      render(panel, job, args, caps);
+      tabs.push({button:button(nav, labels[index], () => select(index)), panel});
+    });
+    select(job.failed_tests?.length ? 0 : 1);
+    actions(card, job, args, caps);
+  }
+
+  function render(result) {
+    main.replaceChildren();
+    const text = result.content?.[0]?.text;
+    if (result.isError) return add(main, 'p', text || 'Build summary unavailable.');
+    const data = JSON.parse(text);
+    const caps = result._meta?.ui_capabilities ?? {};
+    header(data.build);
+    if (data.jobs_truncated || data.annotations_truncated || data.content_truncated) add(main, 'p', 'This snapshot omits some results.', 'notice');
+    for (const warning of data.warnings ?? []) add(main, 'p', warning, 'notice');
+    const soft = [], skipped = [], blocking = [];
+    for (const job of data.jobs ?? []) {
+      if (job.soft_failed) soft.push(job);
+      else if (['broken','waiting_failed','blocked_failed','unblocked_failed'].includes(job.state)) skipped.push(job);
+      else blocking.push(job);
+    }
+    if (blocking.length) add(main, 'h2', `Problem jobs (${blocking.length})`);
+    else add(main, 'p', 'No blocking jobs in this snapshot.', 'notice');
+    blocking.forEach((job, i) => jobCard(main, job, caps, i === 0));
+    for (const [label, jobs] of [['Soft-failed', soft], ['Never ran', skipped]]) {
+      if (!jobs.length) continue;
+      const group = add(main, 'details');
+      add(group, 'summary', `${label} (${jobs.length})`);
+      const list = add(group, 'div', '', 'group');
+      for (const job of jobs) {
+        if (jobs === soft) jobCard(list, job, caps, false);
+        else add(list, 'p', `${job.name || job.id} · ${job.broken_reason || job.state.replaceAll('_',' ')}`);
+      }
+    }
+    if (data.annotations?.length) add(main, 'h2', `Annotations (${data.annotations.length})`);
+    for (const note of data.annotations ?? []) {
+      const article = add(main, 'article');
+      add(article, 'strong', note.context || note.style);
+      add(article, 'p', note.body + (note.body_truncated ? '…' : ''));
+    }
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.jsonrpc !== '2.0') return;
+    const {id, method, params, result, error} = event.data;
+    if (!method && pending.has(id)) {
+      const {resolve, reject} = pending.get(id);
+      pending.delete(id);
+      if (error || result?.isError) reject(new Error(error?.message || result?.content?.[0]?.text || 'Request denied.'));
+      else resolve(result);
+    } else if (method === 'ui/notifications/tool-input') {
+      input = params.arguments;
+      main.textContent = 'Loading build summary…';
+    } else if (method === 'ui/notifications/tool-result') {
+      try { render(params); }
+      catch { main.textContent = 'Could not read the build summary.'; }
+    } else if (method === 'ui/notifications/host-context-changed') theme(params);
+    else if (method === 'ui/notifications/tool-cancelled') main.textContent = 'Build summary canceled.';
+    else if (method === 'ping' || method === 'ui/resource-teardown') send({id, result:{}});
+  });
+  theme({});
+  request('ui/initialize', {
+    protocolVersion:'2026-01-26', appInfo:{name:'Buildkite Failure Summary', version:'1.0.0'},
+    appCapabilities:{availableDisplayModes:['inline']}
+  }).then(result => {
+    host = result.hostCapabilities ?? {};
+    theme(result.hostContext);
+    send({method:'ui/notifications/initialized', params:{}});
+    new ResizeObserver(([entry]) => send({method:'ui/notifications/size-changed', params:{
+      width:Math.ceil(entry.contentRect.width), height:Math.ceil(entry.contentRect.height)
+    }})).observe(document.body);
+  }).catch(() => { main.textContent = 'Could not connect to the host.'; });
+</script>
+</html>

@@ -16,6 +16,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFailureSummaryAppResource(t *testing.T) {
+	const uri = "ui://buildkite/failure-summary/v1.html"
+	session := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithToolsets("investigations")))
+	tools, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var app any
+	for _, tool := range tools.Tools {
+		if tool.Name == "get_build_failure_summary" {
+			app = tool.Meta["ui"]
+		}
+	}
+	require.Equal(t, map[string]any{"resourceUri": uri}, app)
+	resource, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	require.NoError(t, err)
+	require.Len(t, resource.Contents, 1)
+	content := resource.Contents[0]
+	require.Equal(t, uri, content.URI)
+	require.Equal(t, "text/html;profile=mcp-app", content.MIMEType)
+	require.Contains(t, content.Text, "<!doctype html>")
+	require.Equal(t, map[string]any{"csp": map[string]any{}, "prefersBorder": true}, content.Meta["ui"])
+
+	limited := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithMinimumAccess(true)))
+	_, err = limited.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	require.Error(t, err)
+}
+
 func TestFailureSummaryProgramStatus(t *testing.T) {
 	const buildPath = "/v2/organizations/acme/pipelines/web/builds/19"
 	records := map[string]string{
