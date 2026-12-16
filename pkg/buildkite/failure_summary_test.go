@@ -1149,7 +1149,15 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 			require.True(t, opt.IncludeFailureExpanded, "expanded failure details are requested by default")
 			return []buildkite.FailedExecution{
 				{TestID: "test-a", FailureReason: "older failure", CreatedAt: older},
-				{TestID: "test-a", FailureReason: "newest failure", CreatedAt: newer},
+				{
+					TestID:        "test-a",
+					FailureReason: "\x1b[2mexpect(\x1b[22m\x1b[31m#<User id: 1>\x1b[39m)",
+					FailureExpanded: []buildkite.FailureExpanded{{
+						Expanded:  []string{"\x1b[32m- it's <b>bold</b>\x1b[0m"},
+						Backtrace: []string{"\x1b[90ma_spec.rb:1:in <top (required)>\x1b[0m"},
+					}},
+					CreatedAt: newer,
+				},
 				{TestID: "test-rescued", FailureReason: "passed on retry", CreatedAt: older},
 				{TestID: "test-b", FailureReason: "b failed", CreatedAt: older},
 			}, &buildkite.Response{}, nil
@@ -1187,7 +1195,11 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 	require.Len(t, anchor.FailedTests, 2)
 
 	require.Equal(t, "test-a", anchor.FailedTests[0].TestID)
-	require.Equal(t, "newest failure", anchor.FailedTests[0].FailureReason)
+	require.Equal(t, "expect(#<User id: 1>)", anchor.FailedTests[0].FailureReason, "colors are removed and plain text survives")
+	require.Equal(t, []buildkite.FailureExpanded{{
+		Expanded:  []string{"- it's <b>bold</b>"},
+		Backtrace: []string{"a_spec.rb:1:in <top (required)>"},
+	}}, anchor.FailedTests[0].FailureExpanded)
 	require.Equal(t, "suite-1", anchor.FailedTests[0].TestSuiteSlug)
 	require.Equal(t, "run-1", anchor.FailedTests[0].RunID)
 	require.Equal(t, []string{"flaky", "slow"}, anchor.FailedTests[0].Labels)
@@ -2180,4 +2192,33 @@ func TestApplyFailureSummaryContentLimitsBoundsFailedTestContent(t *testing.T) {
 	require.LessOrEqual(t, len(limited.FailureReason), failureSummaryEntryContentByteLimit)
 	require.LessOrEqual(t, len(limited.Name), failureSummaryEntryContentByteLimit)
 	require.LessOrEqual(t, len(limited.FailureExpanded[0].Backtrace[0]), failureSummaryEntryContentByteLimit)
+}
+
+func TestStripANSI(t *testing.T) {
+	for _, tt := range []struct{ name, input, want string }{
+		{"plain text", "expected: <nil>\nactual: [31m]", "expected: <nil>\nactual: [31m]"},
+		{"colors", "\x1b[2mexpect(\x1b[22m\x1b[38;5;1mx\x1b[39m)", "expect(x)"},
+		{"hyperlink", "\x1b]8;;https://example.com\x1b\\spec.rb\x1b]8;;\x07:1", "spec.rb:1"},
+		{"charset", "\x1b(Bok", "ok"},
+		{"unterminated OSC", "got \"\x1b]0;title\"\nexpected: foo\nactual: bar", "got \"0;title\"\nexpected: foo\nactual: bar"},
+		{"unterminated DCS", "got \x1bPdata\nactual: bar", "got data\nactual: bar"},
+		{"unterminated OSC before a later terminator", "\x1b]0;a\nkept\n\x1b]0;b\x07c", "0;a\nkept\nc"},
+		{"trailing escape", "text\x1b", "text"},
+		{"multibyte text", "\x1bé", "é"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, stripANSI(tt.input))
+		})
+	}
+}
+
+func TestFailureSummaryAnnotationsStripANSI(t *testing.T) {
+	annotations, truncated := failureSummaryAnnotations([]buildkite.Annotation{{
+		Style: "error",
+		Body:  "```term\n\x1b[31mred\x1b[0m <nil>\n```",
+	}}, 1)
+	require.False(t, truncated)
+	require.Len(t, annotations, 1)
+	require.Equal(t, "```term\nred <nil>\n```", annotations[0].Body)
+	require.False(t, annotations[0].BodyTruncated)
 }
