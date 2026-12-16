@@ -148,9 +148,27 @@ test('a shortened annotation keeps its text and shows a note', async () => {
   assert.ok(main.find('p', note));
   assert.ok(main.find('article', `lint\nfirst failure\n…\n${note}\nOpen build ↗`));
 
+  const code = await show({body: '```\n#<User id: 1\n  name: …', body_truncated: true});
+  assert.ok(code.main.find('p', '```\n#<User id: 1\n  name: …'));
+
   const complete = await show({body: 'first failure'});
   assert.ok(complete.main.find('p', 'first failure'));
   assert.equal(complete.main.find('p', note), undefined);
+});
+
+test('a shortened annotation loses only an incomplete HTML tag', async t => {
+  const cases = {
+    'in a fenced code block': ['Failed:\n```\n#<User id: 1\n  name: …', 'Failed:\n```\n#<User id: 1\n  name: …'],
+    'with an HTML tag in a fenced code block': ['```\n<a hre…', '```\n<a hre…'],
+    'in an unclosed code span': ['got `#<User id: 1…', 'got `#<User id: 1…'],
+    'in plain text': ['got #<User id: 1…', 'got #<User id: 1…'],
+    'in an HTML tag': ['<p>failed</p> see <a href="https://example.com/re…', 'failed\n see …'],
+    'in a closing HTML tag': ['<b>failed</b…', 'failed…'],
+    'after complete text': ['1 < 2 failed…', '1 < 2 failed…'],
+  };
+  for (const [name, [input, want]] of Object.entries(cases)) {
+    await t.test(name, () => assert.equal(annotationText(input, true), want));
+  }
 });
 
 test('retry needs confirmation', async () => {

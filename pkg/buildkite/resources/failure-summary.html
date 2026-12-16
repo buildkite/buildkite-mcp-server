@@ -105,6 +105,7 @@
   // match crosses another '<', so incomplete tags cost one scan.
   const tags = /<!--(?:[^<-]|-(?!->)|<(?!!--))*-->|<(?:![a-z]|\?)[^<>\n]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
   const blockNames = 'article|blockquote|dd|details|div|dl|dt|footer|h[1-6]|header|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
+  const cutTag = /<\/?([a-z][a-z0-9:-]*)(?:[\s\/][^<>]*)?…$/i;
   const rowTag = /^(?:table|tbody|tfoot|thead|tr)$/i;
   const blockTag = new RegExp(`^(?:br|${blockNames})$`, 'i');
   const inlineNames = 'a|abbr|b|bdi|bdo|big|button|caption|center|cite|code|col|colgroup|del|dfn|em|figcaption|figure|font|i|iframe|img|input|ins|kbd|label|link|main|mark|meta|nav|path|picture|q|s|samp|script|small|source|span|strike|strong|style|sub|sup|svg|time|tt|u|var|video|wbr';
@@ -119,7 +120,7 @@
   // Set code aside, strip tags from everything else, then put the code back.
   // Control characters are free to use as markers because the body has none left:
   // NUL wraps saved code, \x01 is a block, \x02 a table cell and \x03 a table row.
-  function annotationText(body) {
+  function annotationText(body, shortened = false) {
     const code = [];
     const keep = text => `\0${code.push(text) - 1}\0`;
 
@@ -187,7 +188,10 @@
     if (fence) endFence();
     flush();
 
-    text = text.slice(0, -1).replace(autolinks, '$1').replace(tags, (tag, name = '') => {
+    text = text.slice(0, -1);
+    // A shortened body can end inside a tag. Code is already set aside here.
+    if (shortened) text = text.replace(cutTag, (tag, name) => htmlTag.test(name) ? '…' : tag);
+    text = text.replace(autolinks, '$1').replace(tags, (tag, name = '') => {
       if (name && !htmlTag.test(name)) return tag;
       if (/^t[dh]$/i.test(name)) return tag[1] === '/' ? '' : '\x02';
       if (rowTag.test(name)) return '\x03';
@@ -496,9 +500,7 @@
     for (const note of data.annotations ?? []) {
       const article = add(main, 'article');
       add(article, 'strong', note.context || note.style);
-      // A shortened body can end inside a tag.
-      const body = note.body_truncated ? note.body.replace(/(?:<\/?[a-z][^<>]*)?…?$/i, '…') : note.body;
-      add(article, 'p').textContent = annotationText(body);
+      add(article, 'p').textContent = annotationText(note.body, note.body_truncated);
       if (note.body_truncated) {
         add(article, 'p', 'This annotation is shortened. Open the build to see all of it.', 'notice active');
         link(article, 'Open build', data.build.web_url);
