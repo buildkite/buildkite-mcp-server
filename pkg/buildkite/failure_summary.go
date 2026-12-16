@@ -11,6 +11,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/buildkite/buildkite-mcp-server/pkg/joblogs"
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	"github.com/buildkite/buildkite-mcp-server/pkg/utils"
 	"github.com/buildkite/go-buildkite/v5"
@@ -1029,8 +1030,8 @@ func loadFailureJobTests(ctx context.Context, deps ToolDependencies, args GetBui
 				matched = true
 				target.entry.RunID = run.ID
 				target.entry.TestSuiteSlug = run.Suite.Slug
-				target.entry.FailureReason = execution.FailureReason
-				target.entry.FailureExpanded = execution.FailureExpanded
+				target.entry.FailureReason = joblogs.StripANSI(execution.FailureReason)
+				target.entry.FailureExpanded = stripFailureExpandedANSI(execution.FailureExpanded)
 			}
 			if matched {
 				// An execution tagged with a job that returned no entry for this
@@ -1231,6 +1232,26 @@ func consumeFailureSummaryBytes(size int, entryRemaining, sectionRemaining *int)
 	*entryRemaining -= size
 	*sectionRemaining -= size
 	return true
+}
+
+// stripFailureExpandedANSI removes terminal colors before size limits apply.
+// Sanitizing later removes only the escape byte, leaving text such as "[31m".
+func stripFailureExpandedANSI(values []buildkite.FailureExpanded) []buildkite.FailureExpanded {
+	stripLines := func(lines []string) []string {
+		result := make([]string, len(lines))
+		for i, line := range lines {
+			result[i] = joblogs.StripANSI(line)
+		}
+		return result
+	}
+	result := make([]buildkite.FailureExpanded, len(values))
+	for i, value := range values {
+		result[i] = buildkite.FailureExpanded{
+			Backtrace: stripLines(value.Backtrace),
+			Expanded:  stripLines(value.Expanded),
+		}
+	}
+	return result
 }
 
 func limitFailureExpanded(values []buildkite.FailureExpanded, entryRemaining, sectionRemaining *int) ([]buildkite.FailureExpanded, bool) {

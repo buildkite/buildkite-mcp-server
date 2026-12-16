@@ -58,6 +58,7 @@
   .group { padding-top:0 }
   article { border-left:3px solid var(--bk-violet-3) }
   .notice { margin-top:10px }
+  .reason { padding:0 14px 8px }
 </style>
 <main>Loading build summary…</main>
 <script>
@@ -90,7 +91,16 @@
   const controls = /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
   // Tag matches cannot cross another '<', so incomplete tags cost one scan.
   const tags = /<\/?[a-zA-Z!?][^<>]*>/g;
-  const clean = value => String(value ?? '').replace(controls, '').replace(tags, '');
+  const clean = value => String(value ?? '').replace(controls, '');
+  // Markdown autolinks such as <https://example.com> and <me@example.com>.
+  const autolinks = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@"'=\/]+@[^\s<>@]+)>/gi;
+  const entities = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
+  const decoder = document.createElement('textarea');
+  // Strip tags before decoding, so escaped text such as &lt;nil&gt; survives.
+  const htmlText = value => value.replace(autolinks, '$1').replace(tags, '').replace(entities, entity => {
+    decoder.innerHTML = entity;
+    return decoder.value;
+  });
 
   function annotationText(body) {
     let fence = '';
@@ -112,7 +122,7 @@
       let ticks = 0;
       for (let i = 0; i < parts.length; i++) {
         if (i % 2 === 0) {
-          if (!ticks) parts[i] = parts[i].replace(tags, '');
+          if (!ticks) parts[i] = htmlText(parts[i]);
         } else if (ticks === parts[i].length) ticks = 0;
         else if (!ticks && last.get(parts[i].length) > i) ticks = parts[i].length;
       }
@@ -307,11 +317,14 @@
     const title = add(card, 'summary');
     add(title, 'span', job.name || job.step_key || job.id, 'grow');
     if (job.exit_status != null) add(title, 'span', `Exit ${job.exit_status}`, 'muted');
+    else if (job.promised_exit_status != null) add(title, 'span', `Will fail with exit ${job.promised_exit_status}`, 'bad');
     add(title, 'span', job.state.replaceAll('_',' '), 'badge ' + tone(job.state));
     card.open = open;
     const args = input.org_slug && input.pipeline_slug && input.build_number && job.id ? {
       org_slug:input.org_slug, pipeline_slug:input.pipeline_slug, build_number:input.build_number, job_id:job.id
     } : null;
+    if (job.signal_reason) add(card, 'p', `Signal reason: ${job.signal_reason.replaceAll('_',' ')}`, 'reason');
+    if (job.error_record?.message) add(card, 'p', [job.error_record.app, job.error_record.message].filter(Boolean).join(': '), 'reason');
     const nav = add(card, 'nav');
     const tabs = [];
     function select(index) {

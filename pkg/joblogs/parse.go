@@ -121,6 +121,11 @@ func cleanContent(b []byte) string {
 	return strings.TrimSpace(stripANSI(b))
 }
 
+// StripANSI removes terminal escape sequences from text.
+func StripANSI(s string) string {
+	return stripANSI([]byte(s))
+}
+
 // stripANSI removes terminal escape sequences: CSI (ESC [ ... letter), OSC
 // (ESC ] ... BEL or ESC \), DCS, SOS, PM, and APC (ESC P/X/^/_ ... ESC \),
 // and two-byte escapes. Incomplete sequences are dropped.

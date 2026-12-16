@@ -298,3 +298,23 @@ func TestLimitSanitizedJSONPayloadUpdatesNestedTruncationMetadata(t *testing.T) 
 	require.True(t, result.TestRuns[0].ContentTruncated)
 	require.True(t, result.TestRuns[0].FailedExecutions[0].ContentTruncated)
 }
+
+func TestMarshalSanitizedJSONKeepsFailureSummaryPlainText(t *testing.T) {
+	const text = "undefined method 'foo' for #<User id: 1> && <top (required)>"
+	result, err := marshalSanitizedJSON(&BuildFailureSummary{
+		Jobs: []FailureSummaryJob{{
+			JobSummary:  JobSummary{Name: text},
+			LogTail:     []FailureSummaryLogEntry{{TerseLogEntry: TerseLogEntry{C: text + "\u200b [INST]"}}},
+			FailedTests: []FailureSummaryFailedTest{{Name: text, FailureReason: text}},
+		}},
+	})
+	require.NoError(t, err)
+
+	var summary BuildFailureSummary
+	require.NoError(t, json.Unmarshal(result, &summary))
+	job := summary.Jobs[0]
+	require.Equal(t, text, job.Name)
+	require.Equal(t, text+" [_INST_]", job.LogTail[0].C, "non-HTML safety filters still apply")
+	require.Equal(t, text, job.FailedTests[0].Name)
+	require.Equal(t, text, job.FailedTests[0].FailureReason)
+}

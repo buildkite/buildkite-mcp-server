@@ -84,10 +84,12 @@ func marshalSanitizedJSON(result any) ([]byte, error) {
 
 	var sanitized []byte
 	switch result.(type) {
-	case *PaginatedResult[buildkite.Annotation], *BuildFailureSummary:
+	case *PaginatedResult[buildkite.Annotation]:
 		// Raw annotation bodies may contain Markdown code or literal HTML.
 		sanitized, err = sanitize.SanitizeJSONBytes(r, "body")
-	case *buildkite.JobDiagnostics, jobErrorTail, *LogResponse:
+	case *buildkite.JobDiagnostics, jobErrorTail, *LogResponse, *BuildFailureSummary:
+		// Logs, test failures and raw annotation bodies are not rendered HTML.
+		// The HTML filter would drop text such as "#<User id: 1>" from them.
 		sanitized, err = sanitize.SanitizePlainTextJSONBytes(r)
 	default:
 		sanitized, err = sanitize.SanitizeJSONBytes(r)

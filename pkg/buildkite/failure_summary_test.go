@@ -1149,7 +1149,15 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 			require.True(t, opt.IncludeFailureExpanded, "expanded failure details are requested by default")
 			return []buildkite.FailedExecution{
 				{TestID: "test-a", FailureReason: "older failure", CreatedAt: older},
-				{TestID: "test-a", FailureReason: "newest failure", CreatedAt: newer},
+				{
+					TestID:        "test-a",
+					FailureReason: "\x1b[2mexpect(\x1b[22m\x1b[31m#<User id: 1>\x1b[39m)",
+					FailureExpanded: []buildkite.FailureExpanded{{
+						Expanded:  []string{"\x1b[32m- it's <b>bold</b>\x1b[0m"},
+						Backtrace: []string{"\x1b[90ma_spec.rb:1:in <top (required)>\x1b[0m"},
+					}},
+					CreatedAt: newer,
+				},
 				{TestID: "test-rescued", FailureReason: "passed on retry", CreatedAt: older},
 				{TestID: "test-b", FailureReason: "b failed", CreatedAt: older},
 			}, &buildkite.Response{}, nil
@@ -1187,7 +1195,11 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 	require.Len(t, anchor.FailedTests, 2)
 
 	require.Equal(t, "test-a", anchor.FailedTests[0].TestID)
-	require.Equal(t, "newest failure", anchor.FailedTests[0].FailureReason)
+	require.Equal(t, "expect(#<User id: 1>)", anchor.FailedTests[0].FailureReason, "colors are removed and plain text survives")
+	require.Equal(t, []buildkite.FailureExpanded{{
+		Expanded:  []string{"- it's <b>bold</b>"},
+		Backtrace: []string{"a_spec.rb:1:in <top (required)>"},
+	}}, anchor.FailedTests[0].FailureExpanded)
 	require.Equal(t, "suite-1", anchor.FailedTests[0].TestSuiteSlug)
 	require.Equal(t, "run-1", anchor.FailedTests[0].RunID)
 	require.Equal(t, []string{"flaky", "slow"}, anchor.FailedTests[0].Labels)
