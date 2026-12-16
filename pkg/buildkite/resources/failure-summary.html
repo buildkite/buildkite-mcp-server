@@ -79,6 +79,8 @@
     context = {...context, ...changes};
     const root = document.documentElement;
     root.dataset.theme = context.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    // Host variables may use light-dark(), which follows color-scheme.
+    root.style.colorScheme = root.dataset.theme;
     const vars = context.styles?.variables ?? {};
     const colors = vars['--color-background-primary'] && vars['--color-text-primary'];
     for (const name of ['--color-background-primary','--color-text-primary','--color-text-secondary','--font-sans','--font-mono']) {
@@ -89,50 +91,115 @@
 
   // Consume control strings up to BEL, ST or end of input, even when malformed.
   const controls = /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
-  // Tag matches cannot cross another '<', so incomplete tags cost one scan.
-  const tags = /<\/?[a-zA-Z!?][^<>]*>/g;
-  const clean = value => String(value ?? '').replace(controls, '');
+  // Overwritten progress output reads better as separate lines.
+  const lines = value => String(value ?? '').replace(/\r+\n?/g, '\n');
+  const clean = value => lines(value).replace(controls, '');
+
   // Markdown autolinks such as <https://example.com> and <me@example.com>.
   const autolinks = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@"'=\/]+@[^\s<>@]+)>/gi;
+  // Match only well-formed tags, so text such as <User id: 1> survives. No tag
+  // match crosses another '<', so incomplete tags cost one scan.
+  const tags = /<!--[\s\S]*?(?:-->|$)|<[!?][^<>]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
+  const blockNames = 'article|blockquote|dd|details|div|dl|dt|footer|h[1-6]|header|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
+  const blockTag = new RegExp(`^(?:br|${blockNames})$`, 'i');
+  const htmlStart = new RegExp(`^ {0,3}</?(?:${blockNames})(?=[\\s/>]|$)`, 'i');
+  const listItem = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]/;
+  const fenceStart = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})/;
+  const fenceEnd = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
   const entities = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
   const decoder = document.createElement('textarea');
-  // Strip tags before decoding, so escaped text such as &lt;nil&gt; survives.
-  const htmlText = value => value.replace(autolinks, '$1').replace(tags, '').replace(entities, entity => {
-    decoder.innerHTML = entity;
-    return decoder.value;
-  });
 
+  // Set code aside, strip tags from everything else, then put the code back.
+  // NUL and SOH are free to use as markers because controls are removed first.
   function annotationText(body) {
-    let fence = '';
-    return body.replace(controls, '').split('\n').map(line => {
-      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      if (fence) {
-        if (marker?.startsWith(fence) && line.trim() === marker) fence = '';
-        return line;
-      }
-      if (marker && (marker[0] === '~' || !line.trimStart().slice(marker.length).includes('`'))) {
-        fence = marker;
-        return line;
-      }
-      // Only a matching run can close an inline code span. Index the last
-      // occurrence so unmatched delimiters never rescan the rest of the line.
-      const parts = line.split(/(`+)/);
+    const code = [];
+    const keep = text => `\0${code.push(text) - 1}\0`;
+
+    // Only a matching run can close an inline code span. Index the last
+    // occurrence so unmatched delimiters never rescan the rest of the text.
+    function keepSpans(text) {
+      const parts = text.split(/(`+)/);
       const last = new Map();
       for (let i = 1; i < parts.length; i += 2) last.set(parts[i].length, i);
-      let ticks = 0;
+      let result = '', open = 0;
       for (let i = 0; i < parts.length; i++) {
-        if (i % 2 === 0) {
-          if (!ticks) parts[i] = htmlText(parts[i]);
-        } else if (ticks === parts[i].length) ticks = 0;
-        else if (!ticks && last.get(parts[i].length) > i) ticks = parts[i].length;
+        if (open) {
+          if (i % 2 === 0 || parts[i].length !== parts[open].length) continue;
+          result += keep(parts.slice(open, i + 1).join(''));
+          open = 0;
+        } else if (i % 2 && last.get(parts[i].length) > i) open = i;
+        else result += parts[i];
       }
-      return parts.join('');
-    }).join('\n');
+      return result;
+    }
+
+    let text = '', block = [], fence = null, html = false, pre = false;
+    function flush() {
+      // Backticks are literal inside an HTML block, as in Ruby's `foo'.
+      if (block.length) text += (html ? block.join('\n') : keepSpans(block.join('\n'))) + '\n';
+      block = [];
+      html = false;
+    }
+    function endFence() {
+      text += keep(fence.lines.join('\n')) + '\n';
+      fence = null;
+    }
+    for (const line of clean(body).split('\n')) {
+      // A fence inside a quote ends with the quote.
+      if (fence?.quoted && !/^[ \t]*>/.test(line)) endFence();
+      if (fence) {
+        fence.lines.push(line);
+        if (fenceEnd.exec(line)?.[1].startsWith(fence.marker)) endFence();
+        continue;
+      }
+      if (!pre) {
+        const match = fenceStart.exec(line);
+        if (match && (match[1][0] === '~' || !line.slice(match[0].length).includes('`'))) {
+          flush();
+          fence = {marker:match[1], quoted:match[0].includes('>'), lines:[line]};
+          continue;
+        }
+        if (!line.trim()) {
+          flush();
+          text += '\n';
+          continue;
+        }
+        if (!html && (htmlStart.test(line) || listItem.test(line))) {
+          flush();
+          html = htmlStart.test(line);
+        }
+      }
+      if (html) {
+        const lower = line.toLowerCase();
+        const opened = lower.lastIndexOf('<pre'), closed = lower.lastIndexOf('</pre');
+        if (opened !== closed) pre = opened > closed;
+      }
+      block.push(line);
+    }
+    if (fence) endFence();
+    flush();
+
+    const pieces = text.slice(0, -1).replace(autolinks, '$1').replace(tags, (tag, name) => {
+      if (/^<\/t[dh]/i.test(tag)) return '\t';
+      return name && blockTag.test(name) && !/^t[dh]$/i.test(name) ? '\x01' : '';
+    }).split('\x01');
+    // Blocks start on their own line, without the blank lines of HTML source.
+    let result = '';
+    pieces.forEach((piece, i) => {
+      if (i > 0) piece = piece.replace(/^\s*\n/, '');
+      if (i < pieces.length - 1) piece = piece.trimEnd();
+      if (piece.trim()) result += (result ? '\n' : '') + piece;
+    });
+    return result.replace(entities, entity => {
+      decoder.innerHTML = entity;
+      return decoder.value;
+    }).replace(/\0(\d+)\0/g, (_, i) => code[i]);
   }
   const palette = ['#918da6','#ff889d','#62e7a8','#ffda82','#94bbff','#d2aaff','#78e6ed','#fff'];
 
   function logText(pre, value) {
     let color = '', start = 0;
+    value = lines(value);
     pre.replaceChildren();
     function write(text) {
       if (!text) return;
@@ -196,7 +263,7 @@
     add(row, 'span', build.state, 'badge ' + tone(build.state));
     add(row, 'span', '', 'grow');
     link(row, 'Open build', build.web_url);
-    add(main, 'p', [build.branch, build.commit?.slice(0,8), build.message?.split('\n')[0]].filter(Boolean).join('  ·  '));
+    add(main, 'p', [build.branch, build.commit?.slice(0,8), build.message?.split(/[\r\n]/)[0]].filter(Boolean).join('  ·  '));
     const counts = build.job_state_counts;
     const states = Object.entries(counts?.states ?? {}).filter(([,n]) => n > 0);
     if (!states.length) return;

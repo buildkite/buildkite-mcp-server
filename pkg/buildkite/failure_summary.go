@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
-	"github.com/buildkite/buildkite-mcp-server/pkg/joblogs"
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	"github.com/buildkite/buildkite-mcp-server/pkg/utils"
 	"github.com/buildkite/go-buildkite/v5"
@@ -1030,7 +1030,7 @@ func loadFailureJobTests(ctx context.Context, deps ToolDependencies, args GetBui
 				matched = true
 				target.entry.RunID = run.ID
 				target.entry.TestSuiteSlug = run.Suite.Slug
-				target.entry.FailureReason = joblogs.StripANSI(execution.FailureReason)
+				target.entry.FailureReason = stripTestANSI(execution.FailureReason)
 				target.entry.FailureExpanded = stripFailureExpandedANSI(execution.FailureExpanded)
 			}
 			if matched {
@@ -1234,13 +1234,25 @@ func consumeFailureSummaryBytes(size int, entryRemaining, sectionRemaining *int)
 	return true
 }
 
+// testANSIRe matches complete string sequences (OSC, DCS, SOS, PM, APC), CSI
+// sequences, and short escapes. A string sequence left open on its line matches
+// only as a short escape, so the failure text after it is kept.
+var testANSIRe = regexp.MustCompile(`\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)` +
+	`|\x1b[PX^_][^\x1b\n]*\x1b\\` +
+	`|\x1b\[[0-?]*[ -/]*[@-~]?` +
+	`|\x1b[ -/]*[0-~]?`)
+
+func stripTestANSI(s string) string {
+	return testANSIRe.ReplaceAllString(s, "")
+}
+
 // stripFailureExpandedANSI removes terminal colors before size limits apply.
 // Sanitizing later removes only the escape byte, leaving text such as "[31m".
 func stripFailureExpandedANSI(values []buildkite.FailureExpanded) []buildkite.FailureExpanded {
 	stripLines := func(lines []string) []string {
 		result := make([]string, len(lines))
 		for i, line := range lines {
-			result[i] = joblogs.StripANSI(line)
+			result[i] = stripTestANSI(line)
 		}
 		return result
 	}

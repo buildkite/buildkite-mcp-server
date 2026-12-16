@@ -2193,3 +2193,21 @@ func TestApplyFailureSummaryContentLimitsBoundsFailedTestContent(t *testing.T) {
 	require.LessOrEqual(t, len(limited.Name), failureSummaryEntryContentByteLimit)
 	require.LessOrEqual(t, len(limited.FailureExpanded[0].Backtrace[0]), failureSummaryEntryContentByteLimit)
 }
+
+func TestStripTestANSI(t *testing.T) {
+	for _, tt := range []struct{ name, input, want string }{
+		{"plain text", "expected: <nil>\nactual: [31m]", "expected: <nil>\nactual: [31m]"},
+		{"colors", "\x1b[2mexpect(\x1b[22m\x1b[38;5;1mx\x1b[39m)", "expect(x)"},
+		{"hyperlink", "\x1b]8;;https://example.com\x1b\\spec.rb\x1b]8;;\x07:1", "spec.rb:1"},
+		{"charset", "\x1b(Bok", "ok"},
+		{"unterminated OSC", "got \"\x1b]0;title\"\nexpected: foo\nactual: bar", "got \"0;title\"\nexpected: foo\nactual: bar"},
+		{"unterminated DCS", "got \x1bPdata\nactual: bar", "got data\nactual: bar"},
+		{"unterminated OSC before a later terminator", "\x1b]0;a\nkept\n\x1b]0;b\x07c", "0;a\nkept\nc"},
+		{"trailing escape", "text\x1b", "text"},
+		{"multibyte text", "\x1bé", "é"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, stripTestANSI(tt.input))
+		})
+	}
+}
