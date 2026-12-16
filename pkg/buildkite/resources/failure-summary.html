@@ -88,9 +88,37 @@
 
   // Consume control strings up to BEL, ST or end of input, even when malformed.
   const controls = /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
-  // Logs are plain text. Keep literal types and backtrace markers such as <top>.
   // Tag matches cannot cross another '<', so incomplete tags cost one scan.
-  const clean = value => String(value ?? '').replace(controls, '').replace(/<\/?[a-zA-Z!?][^<>]*>/g, '');
+  const tags = /<\/?[a-zA-Z!?][^<>]*>/g;
+  const clean = value => String(value ?? '').replace(controls, '').replace(tags, '');
+
+  function annotationText(body) {
+    let fence = '';
+    return body.replace(controls, '').split('\n').map(line => {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fence) {
+        if (marker?.startsWith(fence) && line.trim() === marker) fence = '';
+        return line;
+      }
+      if (marker && (marker[0] === '~' || !line.trimStart().slice(marker.length).includes('`'))) {
+        fence = marker;
+        return line;
+      }
+      // Only a matching run can close an inline code span. Index the last
+      // occurrence so unmatched delimiters never rescan the rest of the line.
+      const parts = line.split(/(`+)/);
+      const last = new Map();
+      for (let i = 1; i < parts.length; i += 2) last.set(parts[i].length, i);
+      let ticks = 0;
+      for (let i = 0; i < parts.length; i++) {
+        if (i % 2 === 0) {
+          if (!ticks) parts[i] = parts[i].replace(tags, '');
+        } else if (ticks === parts[i].length) ticks = 0;
+        else if (!ticks && last.get(parts[i].length) > i) ticks = parts[i].length;
+      }
+      return parts.join('');
+    }).join('\n');
+  }
   const palette = ['#918da6','#ff889d','#62e7a8','#ffda82','#94bbff','#d2aaff','#78e6ed','#fff'];
 
   function logText(pre, value) {
@@ -176,6 +204,7 @@
 
   const entriesText = entries => (entries ?? []).map(entry => entry.c).join('\n');
   function logs(panel, job, args, caps) {
+    if (job.trigger_failed_reason) return add(panel, 'div', job.trigger_failed_reason);
     if (job.state === 'expired') return add(panel, 'p', 'This job expired before it ran. No log is available.');
     const pre = add(panel, 'pre');
     logText(pre, entriesText(job.log_tail) || job.log_error || 'No log output in this snapshot.');
@@ -291,7 +320,7 @@
         panel.hidden = i !== index;
       });
     }
-    const labels = [`Tests (${job.failed_tests?.length ?? 0})`, 'Log tail', `Artifacts (${job.artifacts?.length ?? 0})`];
+    const labels = [`Tests (${job.failed_tests?.length ?? 0})`, job.trigger_failed_reason ? 'Failure' : 'Log tail', `Artifacts (${job.artifacts?.length ?? 0})`];
     [tests, logs, artifacts].forEach((render, index) => {
       const panel = add(card, 'div', '', 'panel');
       render(panel, job, args, caps);
@@ -333,7 +362,7 @@
     for (const note of data.annotations ?? []) {
       const article = add(main, 'article');
       add(article, 'strong', note.context || note.style);
-      add(article, 'p', note.body + (note.body_truncated ? '…' : ''));
+      add(article, 'p').textContent = annotationText(note.body) + (note.body_truncated ? '…' : '');
     }
   }
 
