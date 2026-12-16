@@ -56,7 +56,40 @@
   .primary { background:var(--bk-violet-4); color:var(--bk-surface) }
   .primary:hover { background:var(--bk-violet-3) }
   .group { padding-top:0 }
-  article { border-left:3px solid var(--bk-violet-3) }
+  article { --accent:var(--red); border-left:3px solid var(--accent) }
+  article.warning { --accent:light-dark(#a36000,#ffc166) }
+  article .badge { color:var(--accent) }
+  article code { font:12px/1.6 var(--font-mono,ui-monospace,monospace) }
+  article .context { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 }
+  article h3,article ul,article ol,article pre,article .table { margin:8px 0 0; font-size:14px }
+  article ul,article ol { padding-left:20px }
+  article pre { font-size:12px }
+  article p:not(.notice) { color:inherit }
+  /* End the preview between blocks, list items or table rows. */
+  article .preview>:nth-child(n+4),article .preview>pre,article .preview>pre~*,
+  article .preview>.table~*,article .preview tr:nth-child(n+5),article .preview li:nth-child(n+7) { display:none }
+  article .preview>p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:8; overflow:hidden }
+  article p code,article li code { background:color-mix(in srgb,var(--bk-ink) 6%,transparent); padding:2px 4px; border-radius:4px }
+  article details { border:0; border-top:1px solid var(--bk-grid); border-radius:0 }
+  article summary { color:var(--bk-violet-4); font-size:13px; padding:9px 0 3px; flex-wrap:nowrap }
+  article summary:before { flex-shrink:0 }
+  article .table { overflow:auto }
+  article td details { border:0; margin:0 }
+  article td summary { padding:0; white-space:nowrap; font-size:12px }
+  article td details p { min-width:16em; overflow-wrap:anywhere }
+  article td:has(code) { min-width:9em }
+  article td { overflow-wrap:break-word }
+  article td:has(code),article td:last-child { overflow-wrap:anywhere }
+  article td:last-child:not(:first-child) { min-width:7em }
+  article table { width:100%; border-collapse:collapse; font-size:12px; text-align:left; overflow-wrap:normal }
+  article th,article td { padding:6px 9px; border-bottom:1px solid var(--bk-grid); vertical-align:top }
+  article th { background:color-mix(in srgb,var(--bk-ink) 5%,transparent) }
+  .counts { display:flex; flex-wrap:wrap; background:color-mix(in srgb,var(--bk-ink) 4%,transparent); border-radius:7px; padding:10px 0; margin:12px 0 }
+  .counts>div { flex:1 0 65px; padding:0 8px; font-size:12px }
+  .counts>div+div { border-left:1px solid var(--bk-grid) }
+  .counts strong { display:block; font-size:20px }
+  .counts .medium { color:#e29a28 }
+  .counts .low { color:#6384cf }
   .notice { margin-top:10px }
   .reason { padding:0 14px 8px }
 </style>
@@ -117,10 +150,10 @@
   const entities = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
   const decoder = document.createElement('textarea');
 
-  // Set code aside, strip tags from everything else, then put the code back.
+  // Set code aside before converting HTML to the same blocks as Markdown.
   // Control characters are free to use as markers because the body has none left:
-  // NUL wraps saved code, \x01 is a block, \x02 a table cell and \x03 a table row.
-  function annotationText(body, shortened = false) {
+  // NUL wraps formatting tokens, \x01 is a block, \x02 a cell and \x03 a row.
+  function annotationSource(body, shortened = false) {
     const code = [];
     const keep = text => `\0${code.push(text) - 1}\0`;
 
@@ -134,7 +167,7 @@
       for (let i = 0; i < parts.length; i++) {
         if (open) {
           if (i % 2 === 0 || parts[i].length !== parts[open].length) continue;
-          result += keep(parts.slice(open, i + 1).join(''));
+          result += keep(parts.slice(open + 1, i).join(''));
           open = 0;
         } else if (i % 2 && last.get(parts[i].length) > i) open = i;
         else result += parts[i];
@@ -150,22 +183,22 @@
       html = false;
     }
     function endFence() {
-      text += keep(fence.lines.join('\n')) + '\n';
+      text += '\0pre\0' + keep(fence.lines.join('\n')) + '\0/pre\0\n';
       fence = null;
     }
     for (const line of clean(body).split('\n')) {
       // A fence inside a quote ends with the quote.
       if (fence?.quoted && !/^[ \t]*>/.test(line)) endFence();
       if (fence) {
-        fence.lines.push(line);
         if (fenceEnd.exec(line)?.[1].startsWith(fence.marker)) endFence();
+        else fence.lines.push(line);
         continue;
       }
       if (!pre) {
         const match = fenceStart.exec(line);
         if (match && (match[1][0] === '~' || !line.slice(match[0].length).includes('`'))) {
           flush();
-          fence = {marker:match[1], quoted:match[0].includes('>'), lines:[line]};
+          fence = {marker:match[1], quoted:match[0].includes('>'), lines:[]};
           continue;
         }
         if (!line.trim()) {
@@ -193,19 +226,26 @@
     if (shortened) text = text.replace(cutTag, (tag, name) => htmlTag.test(name) ? '…' : tag);
     text = text.replace(autolinks, '$1').replace(tags, (tag, name = '') => {
       if (name && !htmlTag.test(name)) return tag;
-      if (/^t[dh]$/i.test(name)) return tag[1] === '/' ? '' : '\x02';
+      name = name.toLowerCase();
+      if (tag[1] !== '/') {
+        if (/^h[1-6]$/.test(name)) return '\x01### ';
+        if (name === 'li') return '\x01- ';
+        if (name === 'summary') return '\x01\0summary\0';
+      }
+      if (name === 'summary') return '\0/summary\0\x01';
+      if (name === 'details') return tag[1] === '/' ? '\x01\0end\0\x01' : '\x01\0details\0\x01';
+      if (name === 'pre') return tag[1] === '/' ? '\0/pre\0\x01' : '\x01\0pre\0';
+      if (name === 'code') return tag[1] === '/' ? '\0/code\0' : '\0code\0';
+      if (name === 'td' || name === 'th') return tag[1] === '/' ? '' : `\x02\0${name}\0`;
       if (rowTag.test(name)) return '\x03';
       return blockTag.test(name) ? '\x01' : '';
     });
     // Keep the cells of a row on one line, however the source lays them out.
-    const gap = char => char === '\x01' || !char.trim();
-    const cells = text.split('\x02').map((cell, i, all) => {
-      let start = 0, end = cell.length;
-      if (i < all.length - 1) while (end && gap(cell[end - 1])) end--;
-      if (i > 0) while (start < end && gap(cell[start])) start++;
-      return cell.slice(start, end);
-    });
-    text = cells.map((cell, i) => (i && !cells[i - 1].endsWith('\x03') ? '\t' : '') + cell).join('');
+    text = text.split('\x03').map(row => row.split('\x02').map((cell, i, all) => {
+      if (!i) return all.length > 1 ? cell.trimEnd() : cell;
+      // Preserve newlines in preformatted cells until the row has been split.
+      return cell.slice(0, 4) + cell.slice(4).trim().replace(/\x01/g, ' ').replace(/\n/g, '\x04').trim();
+    }).join('')).join('\x03');
     const pieces = text.split(/[\x01\x03]/);
     // Blocks start on their own line, without the blank lines of HTML source.
     let result = '';
@@ -214,11 +254,159 @@
       if (i < pieces.length - 1) piece = piece.trimEnd();
       if (piece.trim()) result += (result ? '\n' : '') + piece;
     });
-    return result.replace(entities, entity => {
+    result = result.replace(entities, entity => {
       decoder.innerHTML = entity;
-      return decoder.value;
-    }).replace(/\0(\d+)\0/g, (_, i) => code[i]);
+      return clean(decoder.value);
+    });
+    return {text:result, code};
   }
+
+  // Only create widget-owned elements. Annotation attributes and URLs never reach the DOM.
+  function annotationBody(article, note) {
+    const {text, code} = annotationSource(note.body, note.body_truncated);
+    const emoji = {fire_engine:'🚒', warning:'⚠️', x:'❌', white_check_mark:'✅', prettier:'🎨', eslint:'🔎'};
+    function inline(parent, value) {
+      // Keep link labels, including saved code spans, without trusting their destinations.
+      const parts = value.replace(/\[(\0\d+\0)\]\(https?:\/\/[^\s()]+\)/g, '$1').split(/\0(\d+|code|\/code)\0/);
+      let literal = false;
+      parts.forEach((part, i) => {
+        if (!part) return;
+        if (i % 2) {
+          if (part === 'code' || part === '/code') literal = part === 'code';
+          else add(parent, 'code', code[part]);
+        } else if (literal) add(parent, 'code', part);
+        else {
+          const label = part.replace(/\[([^\[\]\n]+)\]\(https?:\/\/[^\s()]+\)/g, '$1')
+            .replace(/:([a-z_]+):/g, (token, name) => Object.hasOwn(emoji, name) ? emoji[name] : token);
+          label.split(/\*\*([^*\n]+)\*\*/g).forEach((chunk, index) => {
+            if (chunk) add(parent, index % 2 ? 'strong' : 'span', chunk);
+          });
+        }
+      });
+    }
+
+    function preformatted(parent, block) {
+      add(parent, 'pre', block.replace(/\0\/?(?:pre|code)\0/g, '').replace(/\0(\d+)\0/g, (_, index) => code[index]));
+    }
+
+    function tableCell(row, cell) {
+      const target = add(row, cell.startsWith('\0th\0') ? 'th' : 'td');
+      const sections = [];
+      let summary, pre = false;
+      for (const [index, part] of cell.slice(4).split(/\0(details|\/?summary|\/?pre|end)\0/).entries()) {
+        const details = sections.at(-1);
+        if (index % 2 === 0) {
+          const value = part.replaceAll('\x04', '\n');
+          if (pre) preformatted(details || target, value);
+          else if (value.trim()) inline(summary || (details ? add(details, 'p') : target), value.trim());
+        } else if (part === 'details') sections.push(add(details || target, 'details'));
+        else if (part === 'summary') summary = add(details || target, 'summary');
+        else if (part === '/summary') summary = null;
+        else if (part === 'end') sections.pop();
+        else pre = part === 'pre';
+      }
+    }
+
+    const rows = text.split('\n');
+    const columns = line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+    function markdownTable(i) {
+      if (!rows[i].includes('|') || !rows[i + 1]?.includes('|')) return false;
+      const separators = columns(rows[i + 1]);
+      return separators.every(cell => /^:?-+:?$/.test(cell)) && columns(rows[i]).length === separators.length;
+    }
+    const body = add(article, 'div');
+    const sections = [];
+    let table, paragraph;
+    for (let i = 0; i < rows.length; i++) {
+      const parent = sections.at(-1) || body;
+      const line = rows[i];
+      // Group adjacent severity counts, leaving all other label/value pairs alone.
+      const counts = [];
+      let next = i;
+      while (/^(Critical|High|Medium|Low|Informational)$/.test(rows[next]) && /^(?:### )?\d+$/.test(rows[next + 1])) {
+        const label = rows[next++], count = rows[next++].replace(/^### /, '');
+        const ignored = /^\+\s*\d+ ignored$/.test(rows[next]) ? rows[next++] : '';
+        counts.push({label, count, ignored});
+      }
+      const heading = /^ {0,3}#{1,6}\s+/.exec(line);
+      const item = listItem.exec(line);
+      const cells = line.startsWith('\0td\0') || line.startsWith('\0th\0');
+      if (!cells) table = null;
+      if (counts.length > 1) {
+        const group = add(parent, 'div', '', 'counts');
+        for (const {label, count, ignored} of counts) {
+          const stat = add(group, 'div');
+          add(stat, 'i', '', 'dot ' + ({Medium:'medium', Low:'low', Informational:'other'}[label] || 'bad'));
+          add(stat, 'span', label);
+          add(stat, 'strong', count);
+          if (ignored) add(stat, 'small', ignored, 'muted');
+        }
+        i = next - 1;
+      } else if (line === '\0details\0') {
+        sections.push(add(parent, 'details'));
+      } else if (line.startsWith('\0summary\0')) {
+        inline(add(parent, 'summary'), line.slice(9).replace(/\0\/summary\0$/, ''));
+      } else if (line === '\0end\0') {
+        sections.pop();
+      } else if (line.startsWith('\0pre\0')) {
+        let block = line;
+        while (!block.includes('\0/pre\0') && i + 1 < rows.length) block += '\n' + rows[++i];
+        preformatted(parent, block);
+      } else if (heading) {
+        inline(add(parent, 'h3'), line.slice(heading[0].length));
+      } else if (item) {
+        const ordered = /\d/.test(item[0]);
+        const items = [line];
+        while (listItem.test(rows[i + 1]) && /^\s*\d/.test(rows[i + 1]) === ordered) items.push(rows[++i]);
+        // Mixed signs in failure output usually describe a diff.
+        if (items.some(s => /^\s*-/.test(s)) && items.some(s => /^\s*\+/.test(s))) {
+          inline(add(parent, 'p'), items.join('\n'));
+        } else {
+          const list = add(parent, ordered ? 'ol' : 'ul');
+          if (ordered) list.start = parseInt(item[0], 10);
+          for (const entry of items) inline(add(list, 'li'), entry.replace(listItem, ''));
+        }
+      } else if (cells) {
+        table ??= add(add(parent, 'div', '', 'table'), 'table');
+        const row = add(table, 'tr');
+        for (const cell of line.split(/(?=\0t[dh]\0)/)) tableCell(row, cell);
+      } else if (markdownTable(i)) {
+        const grid = add(add(parent, 'div', '', 'table'), 'table');
+        const header = add(grid, 'tr');
+        for (const cell of columns(line)) inline(add(header, 'th'), cell);
+        i++;
+        while (rows[i + 1]?.includes('|')) {
+          const row = add(grid, 'tr');
+          for (const cell of columns(rows[++i])) {
+            const target = add(row, 'td');
+            // The byte limit can cut a linked code label before its closing backtick.
+            if (note.body_truncated && /^\[`[^`]+…$/.test(cell)) add(target, 'code', cell.slice(2));
+            else inline(target, cell);
+          }
+        }
+      } else if (line.trim() || paragraph) {
+        paragraph ??= add(parent, 'p');
+        inline(paragraph, (paragraph.children.length ? '\n' : '') + line);
+        continue;
+      }
+      paragraph = null;
+    }
+    const fullHeight = body.clientHeight;
+    if (!text.includes('\0details\0') && fullHeight > 224) {
+      body.className = 'preview';
+      if (fullHeight > body.clientHeight + 1) {
+        const label = body.firstElementChild.tagName === 'PRE' ? 'Show code' : 'Show more';
+        const toggle = button(article, label, node => {
+          const expand = body.className === 'preview';
+          body.className = expand ? '' : 'preview';
+          node.textContent = expand ? 'Show less' : label;
+          node.setAttribute('aria-expanded', String(expand));
+        }, 'link');
+        toggle.setAttribute('aria-expanded', 'false');
+      } else body.className = '';
+    }
+  }
+
   const palette = ['#918da6','#ff889d','#62e7a8','#ffda82','#94bbff','#d2aaff','#78e6ed','#fff'];
 
   function logText(pre, value) {
@@ -498,9 +686,14 @@
     }
     if (data.annotations?.length) add(main, 'h2', `Annotations (${data.annotations.length})`);
     for (const note of data.annotations ?? []) {
-      const article = add(main, 'article');
-      add(article, 'strong', note.context || note.style);
-      add(article, 'p').textContent = annotationText(note.body, note.body_truncated);
+      const article = add(main, 'article', '', note.style === 'warning' ? 'warning' : '');
+      const meta = add(article, 'div', '', 'row');
+      if (note.style) add(meta, 'span', note.style === 'warning' ? '⚠ Warning' : '⊗ Error', 'badge');
+      if (note.context) {
+        const label = note.context.replace(/([a-f\d]{8})[a-f\d]{24,}([a-f\d]{6})$/i, '$1…$2');
+        add(meta, 'code', label, 'muted context').title = clean(note.context);
+      }
+      annotationBody(article, note);
       if (note.body_truncated) {
         add(article, 'p', 'This annotation is shortened. Open the build to see all of it.', 'notice active');
         link(article, 'Open build', data.build.web_url);
