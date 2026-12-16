@@ -156,6 +156,12 @@ func GetFailedTestExecutions() (mcp.Tool, mcp.ToolHandlerFor[GetFailedTestExecut
 				return handleBuildkiteError(err)
 			}
 
+			for i := range failedExecutions {
+				execution := &failedExecutions[i]
+				execution.FailureReason = stripANSI(execution.FailureReason)
+				execution.FailureExpanded = stripFailureExpandedANSI(execution.FailureExpanded)
+			}
+
 			result := PaginatedResult[buildkite.FailedExecution]{
 				Items: failedExecutions,
 				Headers: map[string]string{

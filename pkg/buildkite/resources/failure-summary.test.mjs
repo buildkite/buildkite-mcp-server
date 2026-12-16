@@ -1,0 +1,241 @@
+// Tests for failure-summary.html. Run them with `make test-widget`.
+// The page runs against a minimal fake DOM, so these tests cover its text
+// handling and host messages, not its layout.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+
+const html = readFileSync(new URL('./failure-summary.html', import.meta.url), 'utf8');
+const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.indexOf('</script>'));
+const decoded = {'&lt;':'<', '&gt;':'>', '&amp;':'&', '&quot;':'"', '&#39;':"'"};
+
+class FakeNode {
+  children = [];
+  text = '';
+  dataset = {};
+  attributes = {};
+  style = {setProperty() {}, removeProperty() {}};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.text + this.children.map(child => child.textContent).join('\n'); }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  // The page uses innerHTML only to decode one entity in a textarea.
+  set innerHTML(entity) { this.value = decoded[entity] ?? entity; }
+  append(node) { this.children.push(node); }
+  prepend(node) { this.children = [node, ...this.children.filter(child => child !== node)]; }
+  remove() {}
+  replaceChildren() { this.textContent = ''; }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  find(tag, text) {
+    for (const child of this.children) {
+      if (child.tag === tag && child.textContent === text) return child;
+      const match = child.find(tag, text);
+      if (match) return match;
+    }
+  }
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function load() {
+  const main = new FakeNode('main'), root = new FakeNode('html'), sent = [];
+  const parent = {postMessage: message => sent.push(message)};
+  let listener;
+  const page = new Function('document', 'parent', 'window', 'matchMedia', 'ResizeObserver',
+    `${script}\nreturn {clean, annotationText};`)(
+    {querySelector: () => main, createElement: tag => new FakeNode(tag), documentElement: root, body: new FakeNode('body')},
+    parent,
+    {addEventListener: (_, handler) => { listener = handler; }},
+    () => ({matches: false}),
+    class { observe() {} },
+  );
+  const receive = async message => {
+    listener({source: parent, data: {jsonrpc: '2.0', ...message}});
+    await settle();
+  };
+  const toolCalls = () => sent.filter(message => message.method === 'tools/call');
+  return {...page, main, root, sent, receive, toolCalls};
+}
+
+const toolResult = (summary, capabilities = {}) => ({
+  content: [{type: 'text', text: JSON.stringify(summary)}], _meta: {ui_capabilities: capabilities},
+});
+const summary = (jobs = [], extra = {}) => ({build: {number: 7, state: 'failed'}, jobs, ...extra});
+const notice = {content: [{type: 'text', text: 'Result too large. Saved to a file.'}]};
+
+async function open(result, {host = {serverTools: {}}, input = {}, context = {}} = {}) {
+  const page = load();
+  await page.receive({id: page.sent[0].id, result: {hostCapabilities: host, hostContext: context}});
+  const args = {org_slug: 'org', pipeline_slug: 'pipeline', build_number: '7', ...input};
+  await page.receive({method: 'ui/notifications/tool-input', params: {arguments: args}});
+  await page.receive({method: 'ui/notifications/tool-result', params: result});
+  return page;
+}
+
+const {clean, annotationText} = load();
+
+test('plain text', async t => {
+  const cases = {
+    'keeps text in angle brackets': ['assert <app.User object at 0x10> == None', 'assert <app.User object at 0x10> == None'],
+    'removes terminal colors': ['\x1b[31mred\x1b[0m', 'red'],
+    'keeps text after an unfinished control string': ['\x1b]0;title\nexpected: foo', '0;title\nexpected: foo'],
+    'drops only the stray characters of a mis-encoded quote': ['Expected â\u0080\u009dfoo\nrest', 'Expected âfoo\nrest'],
+    'shows carriage returns as line breaks': ['10%\r100%\r\nerror', '10%\n100%\nerror'],
+  };
+  for (const [name, [input, want]] of Object.entries(cases)) {
+    await t.test(name, () => assert.equal(clean(input), want));
+  }
+});
+
+test('annotation text', async t => {
+  const cases = {
+    'decodes entities in HTML': ['<pre><code>got &lt;nil&gt; &amp;&amp; &quot;x&quot;</code></pre>', 'got <nil> && "x"'],
+    'removes a tag that spans lines': ['<a\n  href="https://example.com">Report</a>', 'Report'],
+    'keeps autolinks': ['See <https://example.com/report> or <me@example.com>', 'See https://example.com/report or me@example.com'],
+    'keeps text that is not an HTML tag': ['got: <nil>, want Vec<String> #<User id: 1>', 'got: <nil>, want Vec<String> #<User id: 1>'],
+    'keeps code spans': ['`&lt;b> <b>` and <b>bold</b>', '`&lt;b> <b>` and bold'],
+    'keeps code spans that cross lines': ['`a\n<b> c`', '`a\n<b> c`'],
+    'keeps fenced code': ['```\n<b>&lt;\n```', '```\n<b>&lt;\n```'],
+    'keeps fenced code in a list': ['- ```\n  <b>\n  ```\nafter <b>x</b>', '- ```\n  <b>\n  ```\nafter x'],
+    'ends a quoted fence with the quote': ['> ```\n> <b>\nout <b>x</b>', '> ```\n> <b>\nout x'],
+    'treats backticks in an HTML block as text': ["<pre>undefined method `foo'\n<b>undefined method `bar'</b></pre>", "undefined method `foo'\nundefined method `bar'"],
+    'separates table cells and rows': ['<tr><td>a_spec.rb</td><td>failed</td></tr><tr><td>b_spec.rb</td></tr>', 'a_spec.rb\tfailed\nb_spec.rb'],
+    'keeps the cells of a row on one line': ['<table>\n  <tr>\n    <th>Test</th>\n    <th>\n      Result\n    </th>\n  </tr>\n  <tr>\n    <td><p>a_spec.rb</p></td>\n    <td>failed &amp; slow</td>\n  </tr>\n</table>\nEnd', 'Test\tResult\na_spec.rb\tfailed & slow\nEnd'],
+    'keeps the place of an empty cell': ['<tr><td>a</td><td></td><td>c</td></tr>', 'a\t\tc'],
+    'separates list items and lines': ['one<br>two<li>x</li><li>y</li>', 'one\ntwo\nx\ny'],
+    'removes a closed comment': ['a <!-- x\n<b> --> b', 'a  b'],
+    'keeps text after an unclosed comment': ['bad <!-- token\n\n> Failed: a_spec.rb', 'bad <!-- token\n\n> Failed: a_spec.rb'],
+    'keeps Markdown structure': ['# Title\n\ntext\n\n- a\n- b', '# Title\n\ntext\n\n- a\n- b'],
+  };
+  for (const [name, [input, want]] of Object.entries(cases)) {
+    await t.test(name, () => assert.equal(annotationText(input), want));
+  }
+});
+
+test('repeated malformed text stays fast', {timeout: 20_000}, () => {
+  for (const text of ['<a', '<a b="', '<!--', '<!-- a --', '`', '`` ` ', '``` ', '<a@', '<td>', '<td>\n ', '<tr><td>a', '&', '\r', ' ', '> ', '\x1b]', '\x1bP', '\x9d']) {
+    annotationText(text.repeat(50_000));
+  }
+});
+
+test('job cards explain the failure', async () => {
+  const {main} = await open(toolResult(summary([
+    {id: 'a', name: 'running', state: 'running', exit_status: null, promised_exit_status: 1},
+    {id: 'b', name: 'stopped', state: 'failed', exit_status: -1, signal_reason: 'agent_stop', error_record: {app: 'terraform', message: 'bad <plan>'}},
+  ])));
+  for (const text of ['Will fail with exit 1', 'Exit -1', 'Signal reason: agent stop', 'terraform: bad <plan>']) {
+    assert.ok(main.textContent.includes(text), `missing ${text}`);
+  }
+});
+
+test('jobs are grouped by effect', async () => {
+  const {main} = await open(toolResult(summary([
+    {id: 'a', name: 'blocking', state: 'failed'},
+    {id: 'b', name: 'soft', state: 'failed', soft_failed: true},
+    {id: 'c', name: 'never', state: 'waiting_failed'},
+  ])));
+  for (const text of ['Problem jobs (1)', 'Soft-failed (1)', 'Never ran (1)']) {
+    assert.ok(main.textContent.includes(text), `missing ${text}`);
+  }
+});
+
+test('a shortened annotation keeps its text and shows a note', async () => {
+  const note = 'This annotation is shortened. Open the build to see all of it.';
+  const build = {number: 7, state: 'failed', web_url: 'https://example.com/build'};
+  const show = annotation => open(toolResult(summary([], {build, annotations: [{context: 'lint', ...annotation}]})), {host: {openLinks: {}}});
+
+  const {main} = await show({body: '<p>first failure</p>\n<a hre…', body_truncated: true});
+  assert.ok(main.find('p', 'first failure\n…'));
+  assert.ok(main.find('p', note));
+  assert.ok(main.find('article', `lint\nfirst failure\n…\n${note}\nOpen build ↗`));
+
+  const code = await show({body: '```\n#<User id: 1\n  name: …', body_truncated: true});
+  assert.ok(code.main.find('p', '```\n#<User id: 1\n  name: …'));
+
+  const complete = await show({body: 'first failure'});
+  assert.ok(complete.main.find('p', 'first failure'));
+  assert.equal(complete.main.find('p', note), undefined);
+});
+
+test('a shortened annotation loses only an incomplete HTML tag', async t => {
+  const cases = {
+    'in a fenced code block': ['Failed:\n```\n#<User id: 1\n  name: …', 'Failed:\n```\n#<User id: 1\n  name: …'],
+    'with an HTML tag in a fenced code block': ['```\n<a hre…', '```\n<a hre…'],
+    'in an unclosed code span': ['got `#<User id: 1…', 'got `#<User id: 1…'],
+    'in plain text': ['got #<User id: 1…', 'got #<User id: 1…'],
+    'in an HTML tag': ['<p>failed</p> see <a href="https://example.com/re…', 'failed\n see …'],
+    'in a closing HTML tag': ['<b>failed</b…', 'failed…'],
+    'after complete text': ['1 < 2 failed…', '1 < 2 failed…'],
+  };
+  for (const [name, [input, want]] of Object.entries(cases)) {
+    await t.test(name, () => assert.equal(annotationText(input, true), want));
+  }
+});
+
+test('retry needs confirmation', async () => {
+  const page = await open(toolResult(summary([{id: 'job-1', name: 'spec', state: 'failed'}]), {retry_job: true}));
+  page.main.find('button', 'Retry job').onclick();
+  assert.equal(page.toolCalls().length, 0);
+  page.main.find('button', 'Confirm retry').onclick();
+  const [call] = page.toolCalls();
+  assert.equal(call.params.name, 'retry_job');
+  assert.deepEqual(call.params.arguments, {org_slug: 'org', pipeline_slug: 'pipeline', build_number: '7', job_id: 'job-1'});
+});
+
+test('retry is hidden when the server does not offer it', async () => {
+  const {main} = await open(toolResult(summary([{id: 'job-1', name: 'spec', state: 'failed'}])));
+  assert.equal(main.find('button', 'Retry job'), undefined);
+});
+
+test('the color scheme follows the host theme', async () => {
+  const {root} = await open(toolResult(summary()), {context: {theme: 'dark'}});
+  assert.equal(root.dataset.theme, 'dark');
+  assert.equal(root.style.colorScheme, 'dark');
+});
+
+test('a result that the host omits', async t => {
+  const limits = page => page.toolCalls().map(call => call.params.arguments.content_limit_bytes);
+  const reply = (page, response) => page.receive({id: page.toolCalls().at(-1).id, ...response});
+  const good = {result: toolResult(summary())};
+
+  await t.test('is not requested again when it is complete', async () => {
+    const page = await open(good.result);
+    assert.deepEqual(limits(page), []);
+    assert.ok(page.main.textContent.includes('#7'));
+  });
+  await t.test('is requested again with the original arguments', async () => {
+    const page = await open(notice, {input: {max_jobs: 5}});
+    assert.equal(page.toolCalls()[0].params.arguments.max_jobs, 5);
+    await reply(page, good);
+    assert.deepEqual(limits(page), [65536]);
+    assert.ok(page.main.textContent.includes('#7'));
+  });
+  for (const [name, response] of Object.entries({omitted: {result: notice}, rejected: {error: {message: 'Too large'}}})) {
+    await t.test(`is requested with a smaller limit when the first request is ${name}`, async () => {
+      const page = await open(notice);
+      await reply(page, response);
+      await reply(page, good);
+      assert.deepEqual(limits(page), [65536, 20000]);
+      assert.ok(page.main.textContent.includes('#7'));
+    });
+  }
+  await t.test('keeps a smaller limit from the original call', async () => {
+    assert.deepEqual(limits(await open(notice, {input: {content_limit_bytes: 9000}})), [9000]);
+  });
+  await t.test('shows the reason when all requests fail', async () => {
+    const page = await open(notice);
+    await reply(page, {error: {message: 'Too large'}});
+    await reply(page, {error: {message: 'Denied'}});
+    assert.equal(page.main.textContent, 'Could not read the build summary. Denied');
+  });
+  await t.test('shows a reason when the host cannot call tools', async () => {
+    const page = await open(notice, {host: {}});
+    assert.deepEqual(limits(page), []);
+    assert.match(page.main.textContent, /^Could not read the build summary\./);
+  });
+});
+
+test('a tool error is shown without another request', async () => {
+  const page = await open({isError: true, content: [{type: 'text', text: 'Not found'}]});
+  assert.equal(page.main.textContent, 'Not found');
+  assert.equal(page.toolCalls().length, 0);
+});
