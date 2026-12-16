@@ -305,7 +305,7 @@ func CreatePipeline() (mcp.Tool, mcp.ToolHandlerFor[CreatePipelineArgs, any], []
 			InputSchema: pipelineInputSchema[CreatePipelineArgs](),
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Create Pipeline",
-				DestructiveHint: boolPtr(false),
+				DestructiveHint: new(false),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CreatePipelineArgs) (*mcp.CallToolResult, any, error) {
@@ -419,7 +419,7 @@ func CreatePipelineWebhook() (mcp.Tool, mcp.ToolHandlerFor[CreatePipelineWebhook
 		Description: "Create a GitHub webhook for an existing pipeline configured with a compatible Buildkite GitHub App",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create Pipeline Webhook",
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: new(false),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreatePipelineWebhookArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreatePipelineWebhook")
@@ -588,7 +588,7 @@ func UpdatePipeline() (mcp.Tool, mcp.ToolHandlerFor[UpdatePipelineArgs, any], []
 		InputSchema: pipelineInputSchema[UpdatePipelineArgs](),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update Pipeline",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdatePipelineArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdatePipeline")

@@ -38,7 +38,7 @@ func TestGetBuildFailureSummaryIncludesJobFailureReasons(t *testing.T) {
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1",
 		IncludeLogs: &include, IncludeAnnotations: &include, IncludeFailedTests: &include,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 

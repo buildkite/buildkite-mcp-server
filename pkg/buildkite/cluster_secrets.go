@@ -124,7 +124,7 @@ func CreateClusterSecret() (mcp.Tool, mcp.ToolHandlerFor[CreateClusterSecretArgs
 		Description: "Create cluster secret",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create Cluster Secret",
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: new(false),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreateClusterSecretArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreateClusterSecret")
@@ -166,7 +166,7 @@ func UpdateClusterSecret() (mcp.Tool, mcp.ToolHandlerFor[UpdateClusterSecretArgs
 		Description: "Update a cluster secret's access policy without changing its key, value, or description. Returns updated metadata.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update Cluster Secret Access Policy",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdateClusterSecretArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdateClusterSecret")

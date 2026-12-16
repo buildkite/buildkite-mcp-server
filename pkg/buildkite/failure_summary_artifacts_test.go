@@ -249,7 +249,7 @@ func TestGetBuildFailureSummaryArtifactScope(t *testing.T) {
 	}{
 		{name: "scope not granted", scopes: "read_builds, read_build_logs, read_suites"},
 		{name: "scope granted", scopes: "read_builds, read_artifacts , read_suites", wantRead: true},
-		{name: "explicit opt-out with scope", scopes: "read_builds,read_artifacts", include: boolPtr(false)},
+		{name: "explicit opt-out with scope", scopes: "read_builds,read_artifacts", include: new(false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, requested := perJobArtifactsClient(t, map[string]int{"job-failed": 1}, nil)

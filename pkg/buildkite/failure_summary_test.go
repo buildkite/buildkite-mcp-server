@@ -67,7 +67,7 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 				require.Equal(t, []string{"failed", "timed_out", "expired"}, options.State)
 				require.Equal(t, defaultFailureSummaryJobs+1, options.PerPage)
 				return buildkite.JobsList{Items: []buildkite.Job{
-					{ID: "job-failed", Name: "compile", State: "failed", Command: "make build", ExitStatus: testPtr(1)},
+					{ID: "job-failed", Name: "compile", State: "failed", Command: "make build", ExitStatus: new(1)},
 					{ID: "job-promised", Name: "tests", State: "running", PromisedExitStatus: &promisedExitStatus},
 					{ID: "job-running", Name: "unrelated", State: "running"},
 				}}, &buildkite.Response{}, nil
@@ -145,7 +145,7 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 		PipelineSlug:        "pipeline",
 		BuildNumber:         "42",
 		LogTail:             2,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 	require.False(t, callResult.IsError)
@@ -260,7 +260,7 @@ func TestGetBuildFailureSummaryPrioritizesFailuresAndCanceledJobsBeforeDownstrea
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1", MaxJobs: 3,
 		IncludeLogs: &include, IncludeAnnotations: &include,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 
@@ -493,7 +493,7 @@ func TestGetBuildFailureSummaryIncludesExpiredAndDownstreamFailedJobsWithoutLogs
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1",
 		IncludeAnnotations:  &include,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 
@@ -1174,7 +1174,7 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 	_, handler, _ := GetBuildFailureSummary()
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42",
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 	require.False(t, callResult.IsError)
@@ -1256,7 +1256,7 @@ func TestGetBuildFailureSummaryIncludeFailureExpandedOptOut(t *testing.T) {
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42",
 		IncludeFailureExpanded: &include,
-		IncludeNeverRanJobs:    boolPtr(true),
+		IncludeNeverRanJobs:    new(true),
 	})
 	require.NoError(t, err)
 	require.False(t, callResult.IsError)

@@ -134,10 +134,6 @@ func TestMarshalSanitizedJSONUsesMultilineJSONWithoutIndentation(t *testing.T) {
 	require.Equal(t, expected, string(result))
 }
 
-func testPtr[T any](value T) *T {
-	return &value
-}
-
 func TestLimitSanitizedJSONPayloadPreservesArrayItems(t *testing.T) {
 	items := make([]map[string]any, 8)
 	for i := range items {

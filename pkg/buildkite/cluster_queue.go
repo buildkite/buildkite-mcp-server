@@ -186,7 +186,7 @@ func CreateClusterQueue() (mcp.Tool, mcp.ToolHandlerFor[CreateClusterQueueArgs, 
 		Description: "Create a new queue in a cluster",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create Cluster Queue",
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: new(false),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreateClusterQueueArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreateClusterQueue")
@@ -217,7 +217,7 @@ func UpdateClusterQueue() (mcp.Tool, mcp.ToolHandlerFor[UpdateClusterQueueArgs, 
 		Description: "Update an existing cluster queue's description or retry agent affinity",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update Cluster Queue",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdateClusterQueueArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdateClusterQueue")
@@ -253,7 +253,7 @@ func PauseClusterQueueDispatch() (mcp.Tool, mcp.ToolHandlerFor[PauseClusterQueue
 		Description: "Pause dispatch on a cluster queue, preventing new jobs from being dispatched to agents",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Pause Cluster Queue Dispatch",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args PauseClusterQueueDispatchArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.PauseClusterQueueDispatch")
@@ -283,7 +283,7 @@ func ResumeClusterQueueDispatch() (mcp.Tool, mcp.ToolHandlerFor[ResumeClusterQue
 		Description: "Resume dispatch on a paused cluster queue, allowing jobs to be dispatched to agents again",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Resume Cluster Queue Dispatch",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args ResumeClusterQueueDispatchArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.ResumeClusterQueueDispatch")
