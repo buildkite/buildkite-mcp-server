@@ -120,8 +120,8 @@ func TestWriteAndReadAcrossRowGroups(t *testing.T) {
 		{Row: rowGroupRows + 1, Timestamp: 1000 + rowGroupRows + 1, Content: fmt.Sprintf("line %d", rowGroupRows+1)},
 	}, got)
 
-	for range r.Read(t.Context(), r.RowCount()) {
-		t.Fatal("reading from the end yields nothing")
+	for entry, err := range r.Read(t.Context(), r.RowCount()) {
+		t.Fatalf("reading from the end must yield nothing, got %v, %v", entry, err)
 	}
 }
 
