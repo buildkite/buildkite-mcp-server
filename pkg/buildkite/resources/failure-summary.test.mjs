@@ -148,6 +148,17 @@ test('annotations format the summary and keep the report inside the disclosure',
   assert.ok(main.find('code', 'yarn format'));
 });
 
+test('closing a nested disclosure restores the enclosing report', async () => {
+  const report = '<details><summary>Report</summary><details><summary>Trace</summary>Failure</details>Next steps</details>';
+  for (const body of [report + 'Outside', `<table><tr><td>${report}Outside</td></tr></table>`]) {
+    const {main} = await open(toolResult(summary([], {annotations:[{style:'error', body}]})));
+    const outer = main.find('details', 'Report\nTrace\nFailure\nNext steps');
+    assert.ok(outer?.find('details', 'Trace\nFailure'));
+    assert.ok(outer.find('p', 'Next steps'));
+    assert.ok(main.textContent.endsWith('Outside'));
+  }
+});
+
 test('definition lists keep counts and nested table disclosures separate', async () => {
   const body = `<dl><dt>High</dt><dd><h1>7</h1><em>+ 2 ignored</em></dd>
     <dt>Low</dt><dd><h1>12</h1></dd></dl>

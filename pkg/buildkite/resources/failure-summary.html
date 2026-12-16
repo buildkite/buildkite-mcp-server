@@ -233,7 +233,7 @@
         if (name === 'summary') return '\x01\0summary\0';
       }
       if (name === 'summary') return '\0/summary\0\x01';
-      if (name === 'details' && tag[1] === '/') return '\x01\0end\0\x01';
+      if (name === 'details') return tag[1] === '/' ? '\x01\0end\0\x01' : '\x01\0details\0\x01';
       if (name === 'pre') return tag[1] === '/' ? '\0/pre\0\x01' : '\x01\0pre\0';
       if (name === 'code') return tag[1] === '/' ? '\0/code\0' : '\0code\0';
       if (name === 'td' || name === 'th') return tag[1] === '/' ? '' : `\x02\0${name}\0`;
@@ -291,17 +291,18 @@
 
     function tableCell(row, cell) {
       const target = add(row, cell.startsWith('\0th\0') ? 'th' : 'td');
-      let details, summary, pre = false;
-      for (const [index, part] of cell.slice(4).split(/\0(\/?summary|\/?pre|end)\0/).entries()) {
+      const sections = [];
+      let summary, pre = false;
+      for (const [index, part] of cell.slice(4).split(/\0(details|\/?summary|\/?pre|end)\0/).entries()) {
+        const details = sections.at(-1);
         if (index % 2 === 0) {
           const value = part.replaceAll('\x04', '\n');
           if (pre) preformatted(details || target, value);
           else if (value.trim()) inline(summary || (details ? add(details, 'p') : target), value.trim());
-        } else if (part === 'summary') {
-          details = add(target, 'details');
-          summary = add(details, 'summary');
-        } else if (part === '/summary') summary = null;
-        else if (part === 'end') details = null;
+        } else if (part === 'details') sections.push(add(details || target, 'details'));
+        else if (part === 'summary') summary = add(details || target, 'summary');
+        else if (part === '/summary') summary = null;
+        else if (part === 'end') sections.pop();
         else pre = part === 'pre';
       }
     }
@@ -314,8 +315,10 @@
       return separators.every(cell => /^:?-+:?$/.test(cell)) && columns(rows[i]).length === separators.length;
     }
     const body = add(article, 'div');
-    let parent = body, table, paragraph;
+    const sections = [];
+    let table, paragraph;
     for (let i = 0; i < rows.length; i++) {
+      const parent = sections.at(-1) || body;
       const line = rows[i];
       // Group adjacent severity counts, leaving all other label/value pairs alone.
       const counts = [];
@@ -339,11 +342,12 @@
           if (ignored) add(stat, 'small', ignored, 'muted');
         }
         i = next - 1;
+      } else if (line === '\0details\0') {
+        sections.push(add(parent, 'details'));
       } else if (line.startsWith('\0summary\0')) {
-        parent = add(body, 'details');
         inline(add(parent, 'summary'), line.slice(9).replace(/\0\/summary\0$/, ''));
       } else if (line === '\0end\0') {
-        parent = body;
+        sections.pop();
       } else if (line.startsWith('\0pre\0')) {
         let block = line;
         while (!block.includes('\0/pre\0') && i + 1 < rows.length) block += '\n' + rows[++i];
@@ -388,7 +392,7 @@
       paragraph = null;
     }
     const fullHeight = body.clientHeight;
-    if (!text.includes('\0summary\0') && fullHeight > 224) {
+    if (!text.includes('\0details\0') && fullHeight > 224) {
       body.className = 'preview';
       if (fullHeight > body.clientHeight + 1) {
         const label = body.firstElementChild.tagName === 'PRE' ? 'Show code' : 'Show more';
