@@ -16,7 +16,10 @@ class FakeNode {
   attributes = {};
   style = {setProperty() {}, removeProperty() {}};
   constructor(tag) { this.tag = tag; }
-  get textContent() { return this.text + this.children.map(child => child.textContent).join('\n'); }
+  get textContent() {
+    const separator = this.tag === 'tr' ? '\t' : ['p','li','h3','summary','td','th'].includes(this.tag) ? '' : '\n';
+    return this.text + this.children.map(child => child.textContent).join(separator);
+  }
   set textContent(value) { this.text = String(value); this.children = []; }
   // The page uses innerHTML only to decode one entity in a textarea.
   set innerHTML(entity) { this.value = decoded[entity] ?? entity; }
@@ -41,7 +44,7 @@ function load() {
   const parent = {postMessage: message => sent.push(message)};
   let listener;
   const page = new Function('document', 'parent', 'window', 'matchMedia', 'ResizeObserver',
-    `${script}\nreturn {clean, annotationText};`)(
+    `${script}\nreturn {clean, annotationSource, annotationBody};`)(
     {querySelector: () => main, createElement: tag => new FakeNode(tag), documentElement: root, body: new FakeNode('body')},
     parent,
     {addEventListener: (_, handler) => { listener = handler; }},
@@ -71,7 +74,13 @@ async function open(result, {host = {serverTools: {}}, input = {}, context = {}}
   return page;
 }
 
-const {clean, annotationText} = load();
+const {clean, annotationSource, annotationBody} = load();
+
+function annotationText(body, body_truncated = false) {
+  const article = new FakeNode('article');
+  annotationBody(article, {body, body_truncated});
+  return article.textContent;
+}
 
 test('plain text', async t => {
   const cases = {
@@ -92,11 +101,11 @@ test('annotation text', async t => {
     'removes a tag that spans lines': ['<a\n  href="https://example.com">Report</a>', 'Report'],
     'keeps autolinks': ['See <https://example.com/report> or <me@example.com>', 'See https://example.com/report or me@example.com'],
     'keeps text that is not an HTML tag': ['got: <nil>, want Vec<String> #<User id: 1>', 'got: <nil>, want Vec<String> #<User id: 1>'],
-    'keeps code spans': ['`&lt;b> <b>` and <b>bold</b>', '`&lt;b> <b>` and bold'],
-    'keeps code spans that cross lines': ['`a\n<b> c`', '`a\n<b> c`'],
-    'keeps fenced code': ['```\n<b>&lt;\n```', '```\n<b>&lt;\n```'],
-    'keeps fenced code in a list': ['- ```\n  <b>\n  ```\nafter <b>x</b>', '- ```\n  <b>\n  ```\nafter x'],
-    'ends a quoted fence with the quote': ['> ```\n> <b>\nout <b>x</b>', '> ```\n> <b>\nout x'],
+    'keeps code spans': ['`&lt;b> <b>` and <b>bold</b>', '&lt;b> <b> and bold'],
+    'keeps code spans that cross lines': ['`a\n<b> c`', 'a\n<b> c'],
+    'keeps fenced code': ['```\n<b>&lt;\n```', '<b>&lt;'],
+    'keeps fenced code in a list': ['- ```\n  <b>\n  ```\nafter <b>x</b>', '  <b>\nafter x'],
+    'ends a quoted fence with the quote': ['> ```\n> <b>\nout <b>x</b>', '> <b>\nout x'],
     'treats backticks in an HTML block as text': ["<pre>undefined method `foo'\n<b>undefined method `bar'</b></pre>", "undefined method `foo'\nundefined method `bar'"],
     'separates table cells and rows': ['<tr><td>a_spec.rb</td><td>failed</td></tr><tr><td>b_spec.rb</td></tr>', 'a_spec.rb\tfailed\nb_spec.rb'],
     'keeps the cells of a row on one line': ['<table>\n  <tr>\n    <th>Test</th>\n    <th>\n      Result\n    </th>\n  </tr>\n  <tr>\n    <td><p>a_spec.rb</p></td>\n    <td>failed &amp; slow</td>\n  </tr>\n</table>\nEnd', 'Test\tResult\na_spec.rb\tfailed & slow\nEnd'],
@@ -104,7 +113,7 @@ test('annotation text', async t => {
     'separates list items and lines': ['one<br>two<li>x</li><li>y</li>', 'one\ntwo\nx\ny'],
     'removes a closed comment': ['a <!-- x\n<b> --> b', 'a  b'],
     'keeps text after an unclosed comment': ['bad <!-- token\n\n> Failed: a_spec.rb', 'bad <!-- token\n\n> Failed: a_spec.rb'],
-    'keeps Markdown structure': ['# Title\n\ntext\n\n- a\n- b', '# Title\n\ntext\n\n- a\n- b'],
+    'keeps Markdown structure': ['# Title\n\ntext\n\n- a\n- b', 'Title\ntext\n\na\nb'],
   };
   for (const [name, [input, want]] of Object.entries(cases)) {
     await t.test(name, () => assert.equal(annotationText(input), want));
@@ -113,8 +122,86 @@ test('annotation text', async t => {
 
 test('repeated malformed text stays fast', {timeout: 20_000}, () => {
   for (const text of ['<a', '<a b="', '<!--', '<!-- a --', '`', '`` ` ', '``` ', '<a@', '<td>', '<td>\n ', '<tr><td>a', '&', '\r', ' ', '> ', '\x1b]', '\x1bP', '\x9d']) {
-    annotationText(text.repeat(50_000));
+    annotationSource(text.repeat(50_000));
   }
+});
+
+test('annotations format the summary and keep the report inside the disclosure', async () => {
+  const {main} = await open(toolResult(summary([], {annotations: [
+    {style:'warning', context:'scan', body:`<h2>Scan</h2><div>High</div><div>6</div><div>+ 8 ignored</div><div>Low</div><div>3</div>
+      <details open><summary>Findings</summary><table><tr><th>Package</th><th>Score</th></tr>
+      <tr><td>example</td><td>8.2</td></tr></table></details>End`},
+    {style:'error', context:'lint', body:'### :prettier: Formatting\n\n- `src/main.ts`\n- `:warning:`\n\nRun `yarn format`.'},
+  ]})));
+  assert.ok(main.find('span', '⚠ Warning'));
+  assert.ok(main.find('h3', 'Scan'));
+  assert.ok(main.find('strong', '6'));
+  assert.ok(main.find('small', '+ 8 ignored'));
+  const report = main.find('details', 'Findings\nPackage\tScore\nexample\t8.2');
+  assert.ok(report.find('summary', 'Findings'));
+  assert.ok(report.find('th', 'Score'));
+  assert.ok(report.find('td', '8.2'));
+  assert.ok(main.find('p', 'End'));
+  assert.ok(main.find('span', '⊗ Error'));
+  assert.ok(main.find('h3', '🎨 Formatting'));
+  assert.ok(main.find('ul', 'src/main.ts\n:warning:'));
+  assert.ok(main.find('code', 'yarn format'));
+});
+
+test('definition lists keep counts and nested table disclosures separate', async () => {
+  const body = `<dl><dt>High</dt><dd><h1>7</h1><em>+ 2 ignored</em></dd>
+    <dt>Low</dt><dd><h1>12</h1></dd></dl>
+    <details><summary>Report</summary><table><tr>
+    <td><details><summary><a href="https://example.org">A</a></summary><div>First finding</div></details></td>
+    <td>7</td></tr><tr><td><details><summary>B</summary><div>Second…`;
+  const {main} = await open(toolResult(summary([], {annotations:[{style:'error', body, body_truncated:true}]})));
+  assert.ok(main.find('strong', '7'));
+  assert.ok(main.find('small', '+ 2 ignored'));
+  assert.ok(main.find('strong', '12'));
+  const report = main.find('details', 'Report\nA\nFirst finding\t7\nB\nSecond…');
+  assert.ok(report.find('td', 'A\nFirst finding').find('details', 'A\nFirst finding').find('summary', 'A'));
+  assert.ok(report.find('details', 'B\nSecond…'));
+});
+
+test('a trace inside a table disclosure keeps its lines and indentation', async () => {
+  const body = '<table><tr><td><details><summary>Trace</summary><pre>first\n  second</pre></details></td></tr></table>';
+  const {main} = await open(toolResult(summary([], {annotations:[{style:'error', body}]})));
+  assert.ok(main.find('details', 'Trace\nfirst\n  second').find('pre', 'first\n  second'));
+});
+
+test('Markdown renders bold text and rule labels without activating annotation URLs', async () => {
+  const body = '**Call sites**\n\n| Rule | Message |\n| --- | --- |\n| [`rule/name`](https://example.org/rule) | `**literal**` |\n| [`other/ru…';
+  const {main} = await open(toolResult(summary([], {annotations:[{style:'warning', body, body_truncated:true}]})), {host:{openLinks:{}}});
+  assert.ok(main.find('strong', 'Call sites'));
+  assert.ok(main.find('td', 'rule/name').find('code', 'rule/name'));
+  assert.ok(main.find('code', 'other/ru…'));
+  assert.ok(main.find('code', '**literal**'));
+  assert.equal(main.find('a', 'rule/name'), undefined);
+  assert.equal(main.find('button', 'rule/name ↗'), undefined);
+});
+
+test('list formatting preserves diff signs and the first step number', async () => {
+  const body = 'Expected vs actual:\n- expected\n+ actual\n\n3. Run migrations\n4. Retry deploy';
+  const {main} = await open(toolResult(summary([], {annotations:[{style:'error', body}]})));
+  assert.ok(main.textContent.includes('- expected\n+ actual'));
+  assert.equal(main.find('ol', 'Run migrations\nRetry deploy').start, 3);
+});
+
+test('Markdown tables preserve code and do not consume the following paragraph', async () => {
+  const body = '| Command | Status |\n| --- | ---: |\n| `a | b` | failed |\n\nCheck the log.';
+  const {main} = await open(toolResult(summary([], {annotations:[{style:'error', body}]})));
+  const table = main.find('table', 'Command\tStatus\na | b\tfailed');
+  assert.ok(table.find('code', 'a | b'));
+  assert.ok(main.find('p', 'Check the log.'));
+});
+
+test('annotation markup cannot add links, images or handlers', async () => {
+  const body = '<h1 onclick="bad()">Report</h1><img src="https://example.org"><a href="https://example.org">Read</a> &lt;img&gt;';
+  const {main} = await open(toolResult(summary([], {annotations:[{style:'error', body}]})));
+  assert.equal(main.find('h3', 'Report').onclick, undefined);
+  assert.ok(main.find('p', 'Read <img>'));
+  assert.equal(main.find('img', ''), undefined);
+  assert.equal(main.find('a', 'Read'), undefined);
 });
 
 test('job cards explain the failure', async () => {
@@ -149,7 +236,7 @@ test('a shortened annotation keeps its text and shows a note', async () => {
   assert.ok(main.find('article', `lint\nfirst failure\n…\n${note}\nOpen build ↗`));
 
   const code = await show({body: '```\n#<User id: 1\n  name: …', body_truncated: true});
-  assert.ok(code.main.find('p', '```\n#<User id: 1\n  name: …'));
+  assert.ok(code.main.find('pre', '#<User id: 1\n  name: …'));
 
   const complete = await show({body: 'first failure'});
   assert.ok(complete.main.find('p', 'first failure'));
@@ -158,8 +245,8 @@ test('a shortened annotation keeps its text and shows a note', async () => {
 
 test('a shortened annotation loses only an incomplete HTML tag', async t => {
   const cases = {
-    'in a fenced code block': ['Failed:\n```\n#<User id: 1\n  name: …', 'Failed:\n```\n#<User id: 1\n  name: …'],
-    'with an HTML tag in a fenced code block': ['```\n<a hre…', '```\n<a hre…'],
+    'in a fenced code block': ['Failed:\n```\n#<User id: 1\n  name: …', 'Failed:\n#<User id: 1\n  name: …'],
+    'with an HTML tag in a fenced code block': ['```\n<a hre…', '<a hre…'],
     'in an unclosed code span': ['got `#<User id: 1…', 'got `#<User id: 1…'],
     'in plain text': ['got #<User id: 1…', 'got #<User id: 1…'],
     'in an HTML tag': ['<p>failed</p> see <a href="https://example.com/re…', 'failed\n see …'],
