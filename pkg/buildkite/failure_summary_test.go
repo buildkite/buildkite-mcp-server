@@ -2194,7 +2194,7 @@ func TestApplyFailureSummaryContentLimitsBoundsFailedTestContent(t *testing.T) {
 	require.LessOrEqual(t, len(limited.FailureExpanded[0].Backtrace[0]), failureSummaryEntryContentByteLimit)
 }
 
-func TestStripTestANSI(t *testing.T) {
+func TestStripANSI(t *testing.T) {
 	for _, tt := range []struct{ name, input, want string }{
 		{"plain text", "expected: <nil>\nactual: [31m]", "expected: <nil>\nactual: [31m]"},
 		{"colors", "\x1b[2mexpect(\x1b[22m\x1b[38;5;1mx\x1b[39m)", "expect(x)"},
@@ -2207,7 +2207,18 @@ func TestStripTestANSI(t *testing.T) {
 		{"multibyte text", "\x1bé", "é"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, stripTestANSI(tt.input))
+			require.Equal(t, tt.want, stripANSI(tt.input))
 		})
 	}
+}
+
+func TestFailureSummaryAnnotationsStripANSI(t *testing.T) {
+	annotations, truncated := failureSummaryAnnotations([]buildkite.Annotation{{
+		Style: "error",
+		Body:  "```term\n\x1b[31mred\x1b[0m <nil>\n```",
+	}}, 1)
+	require.False(t, truncated)
+	require.Len(t, annotations, 1)
+	require.Equal(t, "```term\nred <nil>\n```", annotations[0].Body)
+	require.False(t, annotations[0].BodyTruncated)
 }

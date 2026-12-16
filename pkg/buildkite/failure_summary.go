@@ -377,7 +377,7 @@ func failureSummaryAnnotations(annotations []buildkite.Annotation, limit int) ([
 			truncated = true
 			continue
 		}
-		body, bodyTruncated := truncateUTF8Bytes(annotation.Body, failureSummaryEntryContentByteLimit)
+		body, bodyTruncated := truncateUTF8Bytes(stripANSI(annotation.Body), failureSummaryEntryContentByteLimit)
 		results = append(results, FailureSummaryAnnotation{
 			AnnotationSummary: summarizeAnnotations([]buildkite.Annotation{annotation})[0],
 			Body:              body,
@@ -1030,7 +1030,7 @@ func loadFailureJobTests(ctx context.Context, deps ToolDependencies, args GetBui
 				matched = true
 				target.entry.RunID = run.ID
 				target.entry.TestSuiteSlug = run.Suite.Slug
-				target.entry.FailureReason = stripTestANSI(execution.FailureReason)
+				target.entry.FailureReason = stripANSI(execution.FailureReason)
 				target.entry.FailureExpanded = stripFailureExpandedANSI(execution.FailureExpanded)
 			}
 			if matched {
@@ -1234,16 +1234,16 @@ func consumeFailureSummaryBytes(size int, entryRemaining, sectionRemaining *int)
 	return true
 }
 
-// testANSIRe matches complete string sequences (OSC, DCS, SOS, PM, APC), CSI
+// ansiRe matches complete string sequences (OSC, DCS, SOS, PM, APC), CSI
 // sequences, and short escapes. A string sequence left open on its line matches
-// only as a short escape, so the failure text after it is kept.
-var testANSIRe = regexp.MustCompile(`\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)` +
+// only as a short escape, so the text after it is kept.
+var ansiRe = regexp.MustCompile(`\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)` +
 	`|\x1b[PX^_][^\x1b\n]*\x1b\\` +
 	`|\x1b\[[0-?]*[ -/]*[@-~]?` +
 	`|\x1b[ -/]*[0-~]?`)
 
-func stripTestANSI(s string) string {
-	return testANSIRe.ReplaceAllString(s, "")
+func stripANSI(s string) string {
+	return ansiRe.ReplaceAllString(s, "")
 }
 
 // stripFailureExpandedANSI removes terminal colors before size limits apply.
@@ -1252,7 +1252,7 @@ func stripFailureExpandedANSI(values []buildkite.FailureExpanded) []buildkite.Fa
 	stripLines := func(lines []string) []string {
 		result := make([]string, len(lines))
 		for i, line := range lines {
-			result[i] = stripTestANSI(line)
+			result[i] = stripANSI(line)
 		}
 		return result
 	}

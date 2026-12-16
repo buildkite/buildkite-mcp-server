@@ -100,9 +100,10 @@
   // Markdown autolinks such as <https://example.com> and <me@example.com>.
   const autolinks = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@"'=\/]+@[^\s<>@]+)>/gi;
   // Match only well-formed tags, so text such as <User id: 1> survives. Names
-  // are checked below, so <nil> and Vec<String> survive too. No tag
+  // are checked below, so <nil> and Vec<String> survive too. An unclosed
+  // comment stays as text, so it cannot hide what follows. No tag
   // match crosses another '<', so incomplete tags cost one scan.
-  const tags = /<!--[\s\S]*?(?:-->|$)|<[!?][^<>]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
+  const tags = /<!--(?:[^<-]|-(?!->)|<(?!!--))*-->|<(?:![a-z]|\?)[^<>\n]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
   const blockNames = 'article|blockquote|dd|details|div|dl|dt|footer|h[1-6]|header|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
   const blockTag = new RegExp(`^(?:br|${blockNames})$`, 'i');
   const inlineNames = 'a|abbr|b|bdi|bdo|big|button|caption|center|cite|code|col|colgroup|del|dfn|em|figcaption|figure|font|i|iframe|img|input|ins|kbd|label|link|main|mark|meta|nav|path|picture|q|s|samp|script|small|source|span|strike|strong|style|sub|sup|svg|time|tt|u|var|video|wbr';
@@ -442,7 +443,6 @@
           if (data) break;
         } catch (error) {
           reason = error.message;
-          break;
         }
       }
     }
