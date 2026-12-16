@@ -124,13 +124,11 @@ func TestSearchLogsHandler(t *testing.T) {
 
 	t.Run("invalid regex pattern", func(t *testing.T) {
 		params := SearchLogsParams{
-			JobLogsBaseParams: JobLogsBaseParams{
-				OrgSlug:      "test-org",
-				PipelineSlug: "test-pipeline",
-				BuildNumber:  "123",
-				JobID:        "job-456",
-			},
-			Pattern: "[", // Invalid regex
+			OrgSlug:      "test-org",
+			PipelineSlug: "test-pipeline",
+			BuildNumber:  "123",
+			JobID:        "job-456",
+			Pattern:      "[", // Invalid regex
 		}
 
 		result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), params)
@@ -150,13 +148,11 @@ func TestSearchLogsHandler(t *testing.T) {
 		_, errorHandler, _ := SearchLogs()
 
 		params := SearchLogsParams{
-			JobLogsBaseParams: JobLogsBaseParams{
-				OrgSlug:      "test-org",
-				PipelineSlug: "test-pipeline",
-				BuildNumber:  "123",
-				JobID:        "job-456",
-			},
-			Pattern: "error",
+			OrgSlug:      "test-org",
+			PipelineSlug: "test-pipeline",
+			BuildNumber:  "123",
+			JobID:        "job-456",
+			Pattern:      "error",
 		}
 
 		result, _, err := errorHandler(errorCtx, createMCPRequest(t, map[string]any{}), params)
@@ -318,13 +314,11 @@ func TestSearchLogsHandler_TerseFormat(t *testing.T) {
 	_, handler, _ := SearchLogs()
 
 	params := SearchLogsParams{
-		JobLogsBaseParams: JobLogsBaseParams{
-			OrgSlug:      "test-org",
-			PipelineSlug: "test-pipeline",
-			BuildNumber:  "123",
-			JobID:        "job-456",
-		},
-		Pattern: "test failed",
+		OrgSlug:      "test-org",
+		PipelineSlug: "test-pipeline",
+		BuildNumber:  "123",
+		JobID:        "job-456",
+		Pattern:      "test failed",
 	}
 
 	result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), params)
@@ -458,8 +452,8 @@ func TestLogResultStringFields(t *testing.T) {
 		case reflect.Slice, reflect.Array, reflect.Pointer:
 			walk(typ.Elem(), path+"[]")
 		case reflect.Struct:
-			for i := range typ.NumField() {
-				walk(typ.Field(i).Type, path+"."+typ.Field(i).Name)
+			for field := range typ.Fields() {
+				walk(field.Type, path+"."+field.Name)
 			}
 		}
 	}
@@ -488,13 +482,11 @@ func TestTailLogsHandler(t *testing.T) {
 
 	t.Run("default tail value", func(t *testing.T) {
 		params := TailLogsParams{
-			JobLogsBaseParams: JobLogsBaseParams{
-				OrgSlug:      "test-org",
-				PipelineSlug: "test-pipeline",
-				BuildNumber:  "123",
-				JobID:        "job-456",
-			},
-			Tail: 0, // Should default to 10
+			OrgSlug:      "test-org",
+			PipelineSlug: "test-pipeline",
+			BuildNumber:  "123",
+			JobID:        "job-456",
+			Tail:         0, // Should default to 10
 		}
 
 		// This will fail due to the parquet file not existing, but we can check the parameters
@@ -513,7 +505,7 @@ func TestTailLogsHandler(t *testing.T) {
 		}})
 
 		result, _, err := handler(emptyCtx, createMCPRequest(t, map[string]any{}), TailLogsParams{
-			JobLogsBaseParams: JobLogsBaseParams{OrgSlug: "test-org", PipelineSlug: "test-pipeline", BuildNumber: "123", JobID: "job-456"},
+			OrgSlug: "test-org", PipelineSlug: "test-pipeline", BuildNumber: "123", JobID: "job-456",
 		})
 		require.NoError(t, err)
 		text := result.Content[0].(*mcp.TextContent).Text
@@ -536,14 +528,12 @@ func TestReadLogsHandler(t *testing.T) {
 	_, handler, _ := ReadLogs()
 
 	params := ReadLogsParams{
-		JobLogsBaseParams: JobLogsBaseParams{
-			OrgSlug:      "test-org",
-			PipelineSlug: "test-pipeline",
-			BuildNumber:  "123",
-			JobID:        "job-456",
-		},
-		Seek:  0,
-		Limit: 100,
+		OrgSlug:      "test-org",
+		PipelineSlug: "test-pipeline",
+		BuildNumber:  "123",
+		JobID:        "job-456",
+		Seek:         0,
+		Limit:        100,
 	}
 
 	// This will fail due to the parquet file not existing, but we can test the flow

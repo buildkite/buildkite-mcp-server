@@ -127,7 +127,7 @@ func TestCreateCacheRegistryPreservesOmittedSetAndClearFields(t *testing.T) {
 			name: "set empty values and clear nullable values",
 			args: CreateCacheRegistryArgs{
 				Name: "Registry", Description: &empty,
-				Policy: cacheRegistryPolicyPtr(buildkite.CacheRegistryPolicy{}),
+				Policy: new(buildkite.CacheRegistryPolicy{}),
 			},
 			wantJSON: `{"name":"Registry","description":"","emoji":null,"policy":{}}`,
 		},
@@ -150,7 +150,7 @@ func TestCreateCacheRegistryPreservesOmittedSetAndClearFields(t *testing.T) {
 			tt.args.ClusterID = "cluster-uuid"
 			tool, handler, scopes := CreateCacheRegistry()
 			require.Equal(t, "create_cache_registry", tool.Name)
-			require.Equal(t, boolPtr(false), tool.Annotations.DestructiveHint)
+			require.Equal(t, new(false), tool.Annotations.DestructiveHint)
 			require.Equal(t, []string{"write_clusters"}, scopes)
 
 			requestArgs := map[string]any{}
@@ -179,14 +179,14 @@ func TestUpdateCacheRegistryPreservesOmittedSetAndClearFields(t *testing.T) {
 
 	tool, handler, scopes := UpdateCacheRegistry()
 	require.Equal(t, "update_cache_registry", tool.Name)
-	require.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+	require.Equal(t, new(true), tool.Annotations.DestructiveHint)
 	require.Equal(t, []string{"write_clusters"}, scopes)
 
 	result, _, err := handler(cacheRegistriesContext(client), createMCPRequest(t, map[string]any{
 		"name": "", "description": nil, "emoji": "", "policy": nil,
 	}), UpdateCacheRegistryArgs{
 		OrgSlug: "acme", ClusterID: "cluster-uuid", RegistryUUID: "registry-uuid",
-		Name: "", Emoji: stringPtr(""),
+		Name: "", Emoji: new(""),
 	})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
@@ -257,7 +257,7 @@ func TestSetDefaultCacheRegistry(t *testing.T) {
 	tool, handler, scopes := SetDefaultCacheRegistry()
 	require.Equal(t, "set_default_cache_registry", tool.Name)
 	require.False(t, tool.Annotations.ReadOnlyHint)
-	require.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+	require.Equal(t, new(true), tool.Annotations.DestructiveHint)
 	require.True(t, tool.Annotations.IdempotentHint)
 	require.Equal(t, []string{"write_clusters"}, scopes)
 
@@ -290,12 +290,4 @@ func TestSetDefaultCacheRegistryReturnsAPIValidationError(t *testing.T) {
 
 func cacheRegistriesContext(client CacheRegistriesClient) context.Context {
 	return ContextWithDeps(context.Background(), ToolDependencies{CacheRegistriesClient: client})
-}
-
-func cacheRegistryPolicyPtr(policy buildkite.CacheRegistryPolicy) *buildkite.CacheRegistryPolicy {
-	return &policy
-}
-
-func stringPtr(value string) *string {
-	return &value
 }

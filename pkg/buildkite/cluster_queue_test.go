@@ -155,7 +155,7 @@ func TestCreateClusterQueue(t *testing.T) {
 
 	tool, handler, scopes := CreateClusterQueue()
 	assert.Equal("create_cluster_queue", tool.Name)
-	assert.Equal(boolPtr(false), tool.Annotations.DestructiveHint)
+	assert.Equal(new(false), tool.Annotations.DestructiveHint)
 	assert.Contains(scopes, "write_clusters")
 
 	request := createMCPRequest(t, map[string]any{})
@@ -195,7 +195,7 @@ func TestUpdateClusterQueue(t *testing.T) {
 
 	tool, handler, scopes := UpdateClusterQueue()
 	assert.Equal("update_cluster_queue", tool.Name)
-	assert.Equal(boolPtr(true), tool.Annotations.DestructiveHint)
+	assert.Equal(new(true), tool.Annotations.DestructiveHint)
 	assert.Contains(scopes, "write_clusters")
 
 	request := createMCPRequest(t, map[string]any{})
@@ -203,7 +203,7 @@ func TestUpdateClusterQueue(t *testing.T) {
 		OrgSlug:     "org",
 		ClusterID:   "cluster-id",
 		QueueID:     "queue-id",
-		Description: testPtr("updated description"),
+		Description: new("updated description"),
 	})
 	assert.NoError(err)
 
@@ -241,7 +241,7 @@ func TestUpdateClusterQueueSendsRetryAgentAffinity(t *testing.T) {
 		OrgSlug:            "org",
 		ClusterID:          "cluster-id",
 		QueueID:            "queue-id",
-		RetryAgentAffinity: testPtr(string(buildkite.RetryAgentAffinityPreferDifferent)),
+		RetryAgentAffinity: new(string(buildkite.RetryAgentAffinityPreferDifferent)),
 	})
 	assert.NoError(err)
 }
@@ -266,7 +266,7 @@ func TestPauseClusterQueueDispatch(t *testing.T) {
 
 	tool, handler, scopes := PauseClusterQueueDispatch()
 	assert.Equal("pause_cluster_queue_dispatch", tool.Name)
-	assert.Equal(boolPtr(true), tool.Annotations.DestructiveHint)
+	assert.Equal(new(true), tool.Annotations.DestructiveHint)
 	assert.Contains(scopes, "write_clusters")
 
 	request := createMCPRequest(t, map[string]any{})
@@ -299,7 +299,7 @@ func TestResumeClusterQueueDispatch(t *testing.T) {
 
 	tool, handler, scopes := ResumeClusterQueueDispatch()
 	assert.Equal("resume_cluster_queue_dispatch", tool.Name)
-	assert.Equal(boolPtr(true), tool.Annotations.DestructiveHint)
+	assert.Equal(new(true), tool.Annotations.DestructiveHint)
 	assert.Contains(scopes, "write_clusters")
 
 	request := createMCPRequest(t, map[string]any{})
@@ -356,7 +356,7 @@ func TestUpdateClusterQueueWithError(t *testing.T) {
 		OrgSlug:     "org",
 		ClusterID:   "cluster-id",
 		QueueID:     "queue-id",
-		Description: testPtr("updated"),
+		Description: new("updated"),
 	})
 	assert.NoError(err)
 	assert.True(result.IsError)

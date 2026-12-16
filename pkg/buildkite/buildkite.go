@@ -49,10 +49,6 @@ func paginationFromArgs(page, perPage int) buildkite.ListOptions {
 	}
 }
 
-func boolPtr(b bool) *bool {
-	return &b
-}
-
 func mcpTextResult(span trace.Span, result any) (*mcp.CallToolResult, any, error) {
 	sanitized, err := marshalSanitizedJSON(result)
 	if err != nil {

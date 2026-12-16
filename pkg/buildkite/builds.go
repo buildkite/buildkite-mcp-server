@@ -263,10 +263,8 @@ func ListBuilds() (mcp.Tool, mcp.ToolHandlerFor[ListBuildsArgs, any], []string) 
 			options := &buildkite.BuildsListOptions{
 				ExcludeJobs:     true,
 				ExcludePipeline: true,
-				ListOptions: buildkite.ListOptions{
-					Page:    page,
-					PerPage: perPage,
-				},
+				Page:            page,
+				PerPage:         perPage,
 			}
 
 			// Apply filters
@@ -367,10 +365,8 @@ func GetBuildTestEngineRuns() (mcp.Tool, mcp.ToolHandlerFor[GetBuildTestEngineRu
 
 			deps := DepsFromContext(ctx)
 			build, _, err := deps.BuildsClient.Get(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, &buildkite.BuildGetOptions{
-				BuildsListOptions: buildkite.BuildsListOptions{
-					ExcludeJobs:     true,
-					ExcludePipeline: true,
-				},
+				ExcludeJobs:       true,
+				ExcludePipeline:   true,
 				IncludeTestEngine: true,
 			})
 			if err != nil {
@@ -408,10 +404,8 @@ func GetBuild() (mcp.Tool, mcp.ToolHandlerFor[GetBuildArgs, any], []string) {
 
 			// Jobs are excluded; use list_jobs/get_job for job detail.
 			options := &buildkite.BuildGetOptions{
-				BuildsListOptions: buildkite.BuildsListOptions{
-					ExcludeJobs:     true,
-					ExcludePipeline: true,
-				},
+				ExcludeJobs:       true,
+				ExcludePipeline:   true,
 				IncludeTestEngine: true,
 			}
 
@@ -441,9 +435,9 @@ func GetBuild() (mcp.Tool, mcp.ToolHandlerFor[GetBuildArgs, any], []string) {
 func listAnnotationSummaries(ctx context.Context, orgSlug, pipelineSlug, buildNumber string) ([]buildkite.Annotation, bool, error) {
 	deps := DepsFromContext(ctx)
 	annotations, resp, err := deps.AnnotationsClient.ListByBuild(ctx, orgSlug, pipelineSlug, buildNumber, &buildkite.AnnotationListOptions{
-		ListOptions: buildkite.ListOptions{Page: 1, PerPage: annotationSummaryPageSize},
-		Scope:       "all",
-		OmitBody:    boolPtr(true),
+		Page: 1, PerPage: annotationSummaryPageSize,
+		Scope:    "all",
+		OmitBody: new(true),
 	})
 	if err != nil {
 		return nil, false, err
@@ -523,10 +517,8 @@ func WaitForBuild() (mcp.Tool, mcp.ToolHandlerFor[WaitForBuildArgs, any], []stri
 
 			// Jobs are excluded; use list_jobs/get_job for job detail.
 			options := &buildkite.BuildGetOptions{
-				BuildsListOptions: buildkite.BuildsListOptions{
-					ExcludeJobs:     true,
-					ExcludePipeline: true,
-				},
+				ExcludeJobs:       true,
+				ExcludePipeline:   true,
 				IncludeTestEngine: true,
 			}
 
@@ -666,7 +658,7 @@ func CreateBuild() (mcp.Tool, mcp.ToolHandlerFor[CreateBuildArgs, any], []string
 			Description: "Trigger a new build on a Buildkite pipeline for a specific commit and branch, with optional environment variables, metadata, and author information",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Create Build",
-				DestructiveHint: boolPtr(false),
+				DestructiveHint: new(false),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CreateBuildArgs) (*mcp.CallToolResult, any, error) {
@@ -711,7 +703,7 @@ func CancelBuild() (mcp.Tool, mcp.ToolHandlerFor[CancelBuildArgs, any], []string
 			Description: "Cancel a running build on a Buildkite pipeline",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Cancel Build",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CancelBuildArgs) (*mcp.CallToolResult, any, error) {
@@ -747,7 +739,7 @@ func RebuildBuild() (mcp.Tool, mcp.ToolHandlerFor[RebuildBuildArgs, any], []stri
 			Description: "Rebuild/retry an entire build on a Buildkite pipeline",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Rebuild Build",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args RebuildBuildArgs) (*mcp.CallToolResult, any, error) {

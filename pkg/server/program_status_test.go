@@ -87,7 +87,7 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 						t.Errorf("unexpected record lookup: %s", r.URL)
 					}
 					w.WriteHeader(tt.apiStatus)
-					jobID := strings.Split(strings.TrimPrefix(r.URL.Path, buildPath+"/jobs/"), "/")[0]
+					jobID, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, buildPath+"/jobs/"), "/")
 					if record, ok := records[jobID]; ok && tt.apiStatus == http.StatusOK {
 						_, _ = io.WriteString(w, record)
 					} else {

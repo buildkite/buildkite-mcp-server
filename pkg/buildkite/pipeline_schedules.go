@@ -122,7 +122,7 @@ func CreatePipelineSchedule() (mcp.Tool, mcp.ToolHandlerFor[CreatePipelineSchedu
 		Description: "Create a new pipeline schedule that triggers builds on a cron-driven interval",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create Pipeline Schedule",
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: new(false),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreatePipelineScheduleArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreatePipelineSchedule")
@@ -174,7 +174,7 @@ func UpdatePipelineSchedule() (mcp.Tool, mcp.ToolHandlerFor[UpdatePipelineSchedu
 		Description: "Modify an existing pipeline schedule's cron expression, branch, environment variables, or enabled state",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update Pipeline Schedule",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdatePipelineScheduleArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdatePipelineSchedule")
