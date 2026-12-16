@@ -406,7 +406,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.CreateClusterToken),
 				newToolDef(buildkite.UpdateClusterToken),
 				newToolDef(buildkite.GetClusterQueue),
-				newToolDef(buildkite.GetClusterQueueInsights),
+				newToolDef(buildkite.GetClusterQueueInsights).withApp(buildkite.QueueInsightsAppURI, "Queue Insights", buildkite.QueueInsightsHTML),
 				newToolDef(buildkite.ListClusterQueues),
 				newToolDef(buildkite.CreateClusterQueue),
 				newToolDef(buildkite.UpdateClusterQueue),

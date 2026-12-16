@@ -12,6 +12,11 @@ const FailureSummaryAppURI = "ui://buildkite/failure-summary/v1.html"
 //go:embed resources/failure-summary.html
 var FailureSummaryHTML string
 
+const QueueInsightsAppURI = "ui://buildkite/queue-insights.html"
+
+//go:embed resources/queue-insights.html
+var QueueInsightsHTML string
+
 //go:embed resources/*.md
 var resourcesFS embed.FS
 
