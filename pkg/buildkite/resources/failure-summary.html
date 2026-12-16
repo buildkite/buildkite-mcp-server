@@ -416,11 +416,46 @@
     actions(card, job, args, caps);
   }
 
-  function render(result) {
+  function parse(result) {
+    try {
+      const data = JSON.parse(result.content[0].text);
+      return data.build ? data : null;
+    } catch { return null; }
+  }
+
+  // A host can replace a large result with a notice, such as a file path. The
+  // notice is not JSON, so request a shorter summary directly from the server.
+  async function show(result) {
+    if (result.isError) {
+      main.textContent = clean(result.content?.[0]?.text || 'Build summary unavailable.');
+      return;
+    }
+    let data = parse(result), reason = 'The host did not supply the full result. Request a smaller content_limit_bytes.';
+    if (!data && host.serverTools && input.build_number) {
+      main.textContent = 'Loading a shorter build summary…';
+      for (const limit of [65536, 20000]) {
+        try {
+          result = await callTool('get_build_failure_summary', {
+            ...input, content_limit_bytes:Math.min(input.content_limit_bytes || limit, limit)
+          });
+          data = parse(result);
+          if (data) break;
+        } catch (error) {
+          reason = error.message;
+          break;
+        }
+      }
+    }
+    if (!data) {
+      main.textContent = clean(`Could not read the build summary. ${reason}`);
+      return;
+    }
+    try { render(result, data); }
+    catch (error) { main.textContent = clean(`Could not display the build summary. ${error.message}`); }
+  }
+
+  function render(result, data) {
     main.replaceChildren();
-    const text = result.content?.[0]?.text;
-    if (result.isError) return add(main, 'p', text || 'Build summary unavailable.');
-    const data = JSON.parse(text);
     const caps = result._meta?.ui_capabilities ?? {};
     header(data.build);
     if (data.jobs_truncated || data.annotations_truncated || data.content_truncated) add(main, 'p', 'This snapshot omits some results.', 'notice');
@@ -464,8 +499,7 @@
       input = params.arguments;
       main.textContent = 'Loading build summary…';
     } else if (method === 'ui/notifications/tool-result') {
-      try { render(params); }
-      catch { main.textContent = 'Could not read the build summary.'; }
+      show(params);
     } else if (method === 'ui/notifications/host-context-changed') theme(params);
     else if (method === 'ui/notifications/tool-cancelled') main.textContent = 'Build summary canceled.';
     else if (method === 'ping' || method === 'ui/resource-teardown') send({id, result:{}});
