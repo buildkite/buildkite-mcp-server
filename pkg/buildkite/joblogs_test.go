@@ -452,8 +452,8 @@ func TestLogResultStringFields(t *testing.T) {
 		case reflect.Slice, reflect.Array, reflect.Pointer:
 			walk(typ.Elem(), path+"[]")
 		case reflect.Struct:
-			for i := range typ.NumField() {
-				walk(typ.Field(i).Type, path+"."+typ.Field(i).Name)
+			for field := range typ.Fields() {
+				walk(field.Type, path+"."+field.Name)
 			}
 		}
 	}
