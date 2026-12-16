@@ -86,11 +86,11 @@
     <svg id="plot" role="img" tabindex="0"></svg>
     <table id="key" role="table" aria-live="polite"></table>
     <p id="source">
-      <a id="open-insights" title="View queue insights in Buildkite">
+      <a id="open-insights">
         <svg viewBox="0 0 36 24" width="18" height="12" aria-hidden="true"><path fill="#14CC80" d="M24 12v12l12-6V6l-12 6Z"/><path fill="#30F2A2" d="M24 0v12l12-6-12-6Z"/><path fill="#14CC80" d="M12 6v12l12-6V0L12 6Z"/><path fill="#30F2A2" d="M0 0v12l12 6V6L0 0Z"/></svg>
         <span id="organization"></span>
       </a>
-      <a id="open-queue" title="View queue in Buildkite"><span id="queue"></span></a>
+      <a id="open-queue"><span id="queue"></span></a>
     </p>
   </div>
 </main>
@@ -162,7 +162,7 @@
 
   // Straight segments keep stacked boundaries and percentiles in order between shared observations.
   function linear(points) {
-    return points.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join('') + (points.length === 1 ? 'h0' : '');
+    return points.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join('');
   }
 
   // A monotone cubic through the points (Fritsch-Carlson), as Chart.js draws with cubicInterpolationMode "monotone".
@@ -187,9 +187,18 @@
     }
     return path;
   }
-  // Bridge missing buckets without adding observations to the key or statistics.
-  function availablePoints(size, point) {
-    return Array.from({ length: size }, (_, index) => point(index)).filter(Boolean);
+  // Split each series independently: agents and jobs can have different publication gaps.
+  function runs(size, present, render) {
+    let result = '';
+    let start = 0;
+    while (start < size) {
+      if (!present(start)) { start++; continue; }
+      let end = start + 1;
+      while (end < size && present(end)) end++;
+      result += render(start, end);
+      start = end;
+    }
+    return result;
   }
 
   // Rebuilds the title and key for the current view, then draws.
@@ -239,6 +248,7 @@
     if (!width) return;
     const height = 132, top = 14, base = height - 18;
     const demand = index => (Number.isFinite(series.running[index]) && Number.isFinite(series.backlog[index]) ? series.running[index] + series.backlog[index] : null);
+    const visible = shown === null ? config.series : [config.series[shown]];
     const values = config.series.flatMap(item => series[item.key]).filter(Number.isFinite);
     if (!values.length) {
       plot.innerHTML = `<line x1="0" x2="${width}" y1="${base}" y2="${base}" stroke="var(--bk-faint)"/><text x="${width / 2}" y="${(top + base) / 2}" text-anchor="middle">${config.empty}</text>`;
@@ -265,35 +275,52 @@
       return `<line x1="${left}" x2="${width}" y1="${at}" y2="${at}" stroke="var(${line ? '--bk-grid' : '--bk-faint'})"/><text x="${left - 6}" y="${at + 4}" text-anchor="end">${label}</text>`;
     }).join('');
 
+    const missing = index => visible.every(item => !Number.isFinite(series[item.key][index]));
+    svg += '<defs><pattern id="gap" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="var(--bk-grid)"/></pattern></defs>';
+    svg += runs(size, missing, (start, end) => {
+      const width = (end - start) * bucket;
+      const at = left + start * bucket;
+      const seconds = (end - start) * step;
+      const label = seconds % 3600 === 0 ? `${seconds / 3600} h` : seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
+      const stripe = `<rect x="${at}" y="${top}" width="${width}" height="${base - top}" fill="url(#gap)"/>`;
+      return width < 120 ? stripe : stripe + `<text class="ink" x="${at + width / 2}" y="${(top + base) / 2}" text-anchor="middle">${label} missing</text>`;
+    });
+
     const stroke = (d, token, thickness) => `<path d="${d}" fill="none" stroke="var(${token})" stroke-width="${thickness}" stroke-linejoin="round" stroke-linecap="round"/>`;
-    const linePoints = values => availablePoints(size, index => (Number.isFinite(values[index]) ? [x(index), y(values[index])] : null));
-    // A filled band between two values per bucket. One available bucket is drawn as a bar of that bucket's width.
-    const band = (upper, lower, token) => {
-      const points = availablePoints(size, index => {
-        const high = upper(index), low = lower(index);
-        return Number.isFinite(high) && Number.isFinite(low) ? [x(index), y(high), y(low)] : null;
+    const line = (item, agent = false) => {
+      const values = series[item.key];
+      return runs(size, i => Number.isFinite(values[i]), (start, end) => {
+        const points = values.slice(start, end).map((value, i) => [x(start + i), y(value)]);
+        if (points.length === 1) return dot(...points[0], item.token);
+        const path = agent ? smooth(points) : linear(points);
+        let marks = agent ? stroke(path, '--bk-surface', agentLine + 2 * halo) : '';
+        marks += stroke(path, item.token, agent ? agentLine : item.width);
+        if (start > 0) marks += dot(...points[0], item.token);
+        if (end < size) marks += dot(...points.at(-1), item.token);
+        return marks;
       });
-      if (!points.length) return '';
+    };
+    // A filled band between two values per bucket. One available bucket is drawn as a bar of that bucket's width.
+    const band = (upper, lower, token) => runs(size, i => Number.isFinite(upper(i)) && Number.isFinite(lower(i)), (start, end) => {
+      const points = Array.from({ length: end - start }, (_, offset) => {
+        const i = start + offset;
+        return [x(i), y(upper(i)), y(lower(i))];
+      });
       if (points.length === 1) return `<rect x="${round(points[0][0] - bucket / 2)}" y="${points[0][1]}" width="${round(bucket)}" height="${round(points[0][2] - points[0][1])}" fill="var(${token})"/>`;
       const upperEdge = points.map(([x, high]) => [x, high]);
       const lowerEdge = points.map(([x, , low]) => [x, low]).reverse();
       return `<path d="${linear(upperEdge.concat(lowerEdge))}Z" fill="var(${token})"/>`;
-    };
+    });
     const dot = (cx, cy, token) => `<circle cx="${cx}" cy="${cy}" r="3" fill="var(${token})" stroke="var(--bk-surface)" stroke-width="1.5"/>`;
     const cursor = () => `<line x1="${x(active)}" x2="${x(active)}" y1="${top}" y2="${base}" stroke="var(--bk-ink)"/>`;
     const zero = () => 0;
 
     if (view === 'activity') {
       // A series shown alone is drawn from the baseline on the same scale, so queued jobs are no longer stacked.
-      const agents = smooth(linePoints(series.agents));
-      if (shown === 0) svg += stroke(agents, '--bk-lead', agentLine);
-      else if (shown === 1) svg += band(index => series.running[index], zero, '--bk-violet-1');
-      else if (shown === 2) svg += band(index => series.backlog[index], zero, '--bk-violet-3');
-      else {
-        // The halo is drawn over both fills, so the line stays separate from queued jobs as well as from jobs on agents.
-        svg += band(index => series.running[index], zero, '--bk-violet-1') + band(demand, index => series.running[index], '--bk-violet-3');
-        svg += stroke(agents, '--bk-surface', agentLine + 2 * halo) + stroke(agents, '--bk-lead', agentLine);
-      }
+      if (shown === null || shown === 1) svg += band(index => series.running[index], zero, '--bk-violet-1');
+      if (shown === null) svg += band(demand, index => series.running[index], '--bk-violet-3');
+      if (shown === 2) svg += band(index => series.backlog[index], zero, '--bk-violet-3');
+      if (shown === null || shown === 0) svg += line(config.series[0], true);
       const peak = series.backlog.reduce((best, value, index) => (Number.isFinite(value) && value > (series.backlog[best] ?? 0) ? index : best), -1);
       if (active !== null) {
         const marked = config.series[shown ?? 0];
@@ -307,8 +334,8 @@
       }
     } else {
       // The lead percentile is drawn last, over the others.
-      const drawn = config.series.filter((_, row) => shown === null || shown === row).reverse();
-      for (const item of drawn) svg += stroke(linear(linePoints(series[item.key])), item.token, item.width);
+      const drawn = [...visible].reverse();
+      for (const item of drawn) svg += line(item);
       const lead = config.series[0];
       const peak = series[lead.key].reduce((best, value, index) => (Number.isFinite(value) && value > (series[lead.key][best] ?? -1) ? index : best), -1);
       if (active !== null) {
@@ -349,7 +376,9 @@
   function render(result) {
     clearChart();
     if (result.isError) return;
-    el('queue').textContent = result._meta?.['buildkite/queue']?.key || 'View queue';
+    const queueKey = result._meta?.['buildkite/queue']?.key;
+    el('open-queue').hidden = !queueKey && !canOpenLinks;
+    el('queue').textContent = queueKey || 'View queue';
     let data = result.structuredContent;
     if (!data) {
       try { data = JSON.parse(result.content?.find(block => block.type === 'text')?.text); }
@@ -361,7 +390,7 @@
     const from = Date.parse(period.window?.from), to = Date.parse(period.window?.to), step = period.window?.interval_seconds;
     if (!Number.isFinite(from) || !Number.isFinite(to) || !(step > 0)) return;
     const previous = data.history.previous_period;
-    const periods = step === 60 && previous?.window?.interval_seconds === step && Date.parse(previous.window.to) === from ? [previous, period] : [period];
+    const periods = to - from === 3_600_000 && previous?.window?.interval_seconds === step && Date.parse(previous.window.to) === from ? [previous, period] : [period];
     const series = Object.fromEntries(seriesKeys.map(name => [name, []]));
     const coverage = [];
     for (const part of periods) {
@@ -462,10 +491,12 @@
     });
   }
 
+  let canOpenLinks = false;
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
     const { id, method, params, result } = event.data;
     if (id === 1 && result) {
+      canOpenLinks = Boolean(result.hostCapabilities?.openLinks);
       applyHostContext(result.hostContext ?? {});
       notify('ui/notifications/initialized');
       new ResizeObserver(([entry]) => notify('ui/notifications/size-changed', {
@@ -476,12 +507,15 @@
       clearChart();
       const toolArgs = params.arguments;
       el('organization').textContent = toolArgs.org_slug;
+      view = toolArgs.view === 'wait_times' ? 'wait_times' : 'activity';
+      if (!canOpenLinks) return;
+      el('open-queue').title = 'View queue in Buildkite';
+      el('open-insights').title = 'View queue insights in Buildkite';
       const clusters = `https://buildkite.com/organizations/${encodeURIComponent(toolArgs.org_slug)}/clusters`;
       el('open-queue').href = `${clusters}/${encodeURIComponent(toolArgs.cluster_id)}/queues/${encodeURIComponent(toolArgs.queue_id)}`;
       const url = new URL(`${clusters}/insights`);
       url.search = new URLSearchParams({ cluster_id: toolArgs.cluster_id, cluster_queue_id: toolArgs.queue_id, time_period: toolArgs.time_period ?? '1h' });
       el('open-insights').href = url.href;
-      view = toolArgs.view === 'wait_times' ? 'wait_times' : 'activity';
     } else if (method === 'ui/notifications/tool-result') {
       render(params);
     } else if (method === 'ui/notifications/host-context-changed' && params) {

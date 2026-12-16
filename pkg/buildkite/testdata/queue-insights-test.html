@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- Serve pkg/buildkite over HTTP and open /testdata/queue-insights-test.html in a browser. -->
+<meta charset="utf-8">
+<title>Queue Insights rendering test</title>
+<pre>Waiting for the widget</pre>
+<iframe width="640" height="380"></iframe>
+<script type="module">
+  const frame = document.querySelector('iframe');
+  const report = document.querySelector('pre');
+  const send = message => frame.contentWindow.postMessage({ jsonrpc: '2.0', ...message }, location.origin);
+  const readings = (first, last) => [first, ...Array(58).fill(null), last];
+  const period = {
+    window: { from: '2026-01-01T09:00Z', to: '2026-01-01T10:00Z', interval_seconds: 60 },
+    counts: {
+      agents: { values: { connected: readings(5, 10) } },
+      jobs: { values: { in_progress: readings(4, 7), awaiting_execution: readings(5, 1) } },
+    },
+    wait_times: { values: { p95: readings(2, 8) } },
+  };
+
+  window.onmessage = ({ source, data }) => {
+    if (source !== frame.contentWindow) return;
+    if (data.method === 'ui/initialize') {
+      send({ id: data.id, result: { hostCapabilities: {} } });
+    } else if (data.method === 'ui/notifications/initialized') {
+      send({ method: 'ui/notifications/tool-input', params: { arguments: { org_slug: 'acme', cluster_id: 'c', queue_id: 'q' } } });
+      send({ method: 'ui/notifications/tool-result', params: {
+        _meta: { 'buildkite/queue': { key: 'linux-builders' } },
+        structuredContent: { history: { selected_period: period } },
+      } });
+    } else if (data.method === 'ui/notifications/size-changed' && data.params.height) {
+      window.onmessage = null;
+      const doc = frame.contentDocument;
+      const plot = doc.querySelector('#plot');
+      const failures = [];
+      if (doc.querySelector('#source a[href]')) failures.push('Links require openLinks support');
+      if (doc.querySelector('#source a[title]')) failures.push('Plain labels should not offer navigation');
+      if (doc.querySelector('#queue').innerText !== 'linux-builders') failures.push('Missing queue key');
+      for (const button of doc.querySelectorAll('.views button')) {
+        button.click();
+        const marks = plot.querySelectorAll(':scope > path, :scope > circle, :scope > rect:not([fill^="url"])');
+        const middle = plot.clientWidth / 2;
+        const bounds = [...marks].map(mark => mark.getBBox());
+        if (!bounds.some(b => b.x < middle) || !bounds.some(b => b.x > middle)) failures.push('Missing endpoint observations');
+        if (bounds.some(b => b.x < middle && b.x + b.width > middle)) failures.push(`${button.textContent} spans missing minutes`);
+        if (!plot.textContent.includes('58 min missing')) failures.push('Missing gap label');
+      }
+      report.textContent = failures.join('\n') || 'PASS';
+    }
+  };
+  frame.src = '../resources/queue-insights.html';
+</script>
