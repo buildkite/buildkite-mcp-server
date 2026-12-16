@@ -2,7 +2,8 @@ package buildkite
 
 import (
 	"context"
-	"embed"
+	_ "embed"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -17,13 +18,10 @@ const QueueInsightsAppURI = "ui://buildkite/queue-insights.html"
 //go:embed resources/queue-insights.html
 var QueueInsightsHTML string
 
-//go:embed resources/*.md
-var resourcesFS embed.FS
-
 func HandleDebugLogsGuideResource(ctx context.Context, request *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	content, err := resourcesFS.ReadFile("resources/debug-logs-guide.md")
-	if err != nil {
-		return nil, err
+	skill := loadSkillCatalog().resolve("debug-logs-guide")
+	if skill == nil {
+		return nil, fmt.Errorf("debug-logs-guide skill not found")
 	}
 
 	return &mcp.ReadResourceResult{
@@ -31,7 +29,7 @@ func HandleDebugLogsGuideResource(ctx context.Context, request *mcp.ReadResource
 			{
 				URI:      request.Params.URI,
 				MIMEType: "text/markdown",
-				Text:     string(content),
+				Text:     formatSkillDocument(skill),
 			},
 		},
 	}, nil
