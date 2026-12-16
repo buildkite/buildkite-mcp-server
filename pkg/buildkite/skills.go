@@ -23,14 +23,10 @@ type allowedSkill struct {
 }
 
 // allowedMCPSkills is the fail-closed allowlist of skills exposed from
-// github.com/buildkite/skills. Non-MCP and CLI-only skills (such as
-// buildkite-cli, buildkite-api, buildkite-migration, and buildkite-preflight)
-// are omitted so agents do not attempt terminal-only workflows in MCP sessions.
+// github.com/buildkite/skills. Only skills verified for MCP sessions are
+// listed here.
 var allowedMCPSkills = []allowedSkill{
 	{Name: "buildkite-build-failures", Aliases: []string{"debug-logs-guide"}},
-	{Name: "buildkite-pipelines"},
-	{Name: "buildkite-cache"},
-	{Name: "buildkite-agent-runtime"},
 }
 
 type skillCompanionFile struct {

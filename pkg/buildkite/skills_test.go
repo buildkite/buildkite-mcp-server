@@ -34,13 +34,13 @@ func TestListSkills(t *testing.T) {
 		}
 		assert.Equal([]string{
 			"buildkite-build-failures",
+		}, names)
+		// Hidden aliases and non-allowlisted skills must not appear in list_skills.
+		for _, excluded := range []string{
+			"debug-logs-guide",
 			"buildkite-pipelines",
 			"buildkite-cache",
 			"buildkite-agent-runtime",
-		}, names)
-		// Hidden aliases and non-MCP skills must not appear in list_skills.
-		for _, excluded := range []string{
-			"debug-logs-guide",
 			"buildkite-cli",
 			"buildkite-api",
 			"buildkite-migration",
