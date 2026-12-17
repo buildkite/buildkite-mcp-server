@@ -8,6 +8,23 @@ steps:
     key: release
     command: |
       set -euo pipefail
+      : "$${BUILDKITE_TAG:?GitHub publishing requires a tagged Buildkite build}"
+      echo "--- :key: :github: Requesting GitHub release token from Exchange"
+      GITHUB_TOKEN=$$(
+        response=$$(mktemp) || exit 1
+        trap 'rm -f "$$response"' EXIT
+        function_error=$$(
+          buildkite-agent oidc request-token --audience exchange --claim organization_id --claim pipeline_id |
+            jq -Rs '{token: rtrimstr("\n"), github_organization: "buildkite"}' |
+            AWS_PAGER="" aws lambda invoke --function-name "$$EXCHANGE_FUNCTION_ARN" \
+              --payload fileb:///dev/stdin --query FunctionError --output text "$$response"
+        ) || exit 1
+        [[ "$$function_error" == None ]] || exit 1
+        jq -er 'select(.error == null) | .token | strings | select(length > 0)' "$$response"
+      ) || { echo "Exchange did not issue a GitHub release token" >&2; exit 1; }
+      printf '%s\n' "$$GITHUB_TOKEN" | buildkite-agent redactor add
+      export GITHUB_TOKEN
+
       .buildkite/release.sh release --clean
 
       echo "--- Dispatch MCP Registry publish"
@@ -25,6 +42,7 @@ steps:
       - dist/**/*
     env:
       AWS_REGION: us-east-1
+      EXCHANGE_FUNCTION_ARN: arn:aws:lambda:us-east-1:032379705303:function:exchange
     plugins:
       - aws-assume-role-with-web-identity:
           role-arn: arn:aws:iam::445615400570:role/pipeline-buildkite-buildkite-mcp-server-release
@@ -34,8 +52,8 @@ steps:
             - pipeline_slug
       - aws-ssm#v1.1.0:
           parameters:
-            GITHUB_USER: /pipelines/buildkite/buildkite-mcp-server-release/github-user
-            GITHUB_TOKEN: /pipelines/buildkite/buildkite-mcp-server-release/github-token
+            GHCR_USER: /pipelines/buildkite/buildkite-mcp-server-release/github-user
+            GHCR_TOKEN: /pipelines/buildkite/buildkite-mcp-server-release/github-token
             DOCKERHUB_PASSWORD: /pipelines/buildkite/buildkite-mcp-server-release/dockerhub-password
             DOCKERHUB_USER: /pipelines/buildkite/buildkite-mcp-server-release/dockerhub-user
       - mise#v1.1.5: ~
