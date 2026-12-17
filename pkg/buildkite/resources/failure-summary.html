@@ -255,7 +255,7 @@
     text = text.split('\x03').map(row => row.split('\x02').map((cell, i, all) => {
       if (!i) return all.length > 1 ? cell.trimEnd() : cell;
       // Preserve newlines in preformatted cells until the row has been split.
-      return cell.slice(0, 4) + cell.slice(4).trim().replace(/\x01/g, ' ').replace(/\n/g, '\x04').trim();
+      return cell.slice(0, 4) + cell.slice(4).replace(/\0(?:h|li)\0/g, '').trim().replace(/\x01/g, ' ').replace(/\n/g, '\x04').trim();
     }).join('')).join('\x03');
     const pieces = text.split(/[\x01\x03]/);
     // Blocks start on their own line, without the blank lines of HTML source.
@@ -297,7 +297,7 @@
     }
 
     function preformatted(parent, block) {
-      const value = block.replace(/\0\/?(?:pre|code)\0/g, '').replace(/\0(\d+)\0/g, (_, index) => code[index]);
+      const value = block.replace(/\0\/?(?:pre|code|h|li)\0/g, '').replace(/\0(\d+)\0/g, (_, index) => code[index]);
       if (value.trim()) add(parent, 'pre', value);
     }
 
