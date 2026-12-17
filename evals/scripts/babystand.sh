@@ -548,7 +548,7 @@ run_entry() {
         case "$AGENT" in
             cursor)       MODEL="composer" ;;
             cursor-cloud) ;;
-            *)            MODEL="claude-opus-4-8" ;;
+            *)            MODEL="claude-opus-5-5" ;;
         esac
     fi
     PROMPT_NAME=$(jq -r '.prompt'             <<<"$entry")
