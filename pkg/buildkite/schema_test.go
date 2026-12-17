@@ -624,8 +624,9 @@ func TestListSkillsArgsSchema(t *testing.T) {
 }
 
 func TestLoadSkillArgsSchema(t *testing.T) {
-	req := sortedRequired[LoadSkillArgs](t)
-	require.Equal(t, []string{"skill_name"}, req)
+	s := schemaFor[LoadSkillArgs](t)
+	require.Equal(t, []string{"skill_name"}, sortedToolRequired(t, s))
+	require.Contains(t, s.Properties, "file")
 }
 
 func TestTestPoolArgsSchema(t *testing.T) {

@@ -1380,7 +1380,7 @@ var stringArgumentsOutsideRequestPaths = []string{
 	// limits it to a fixed set of values.
 	"resource",
 	// load_skill reads a guide bundled with the server and calls no API.
-	"skill_name",
+	"skill_name", "file",
 	// get_job_error_tail parses url and checks the identifiers it finds.
 	"url",
 }
