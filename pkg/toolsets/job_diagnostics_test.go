@@ -151,7 +151,7 @@ const jobDiagnosticsResponse = `{
   "dependencies":{"selection":{"order":"breadth_first","max_steps":50,"max_edges":100},"items":null,"limitations":{"disabled":true},"links":[]},
   "concurrency":{"items":[],"limitations":{}},
   "retries":{"requirements":{"automatic":[],"manual":{"allowed":true,"permit_on_passed":false,"reason":null}},"evidence":{"observed_at":"2026-11-19T02:34:56.123456Z","automatic_retries_before_attempt":[]},"limitations":{"retry_decision_not_evaluated":true},"links":[],"notes":"Retry requirements describe configured policy, not whether this job can be retried in its current state. Current retry eligibility is not evaluated."},
-  "capacity":{"requirements":{"agent_query_rules":["queue=deploy"]},"evidence":null,"limitations":{"capacity_evidence_not_supported":true},"links":[]},
+  "capacity":{"requirements":{"agent_query_rules":["queue=deploy"]},"evidence":{"observed_at":"2026-11-19T02:34:56.123Z","provider_refused":true,"provider_refused_at":"2026-11-19T02:00:01.000Z","cluster_last_provider_error":"concurrency_limits"},"limitations":{"provider_refusals_kept_for_about_an_hour":true,"cluster_last_provider_error_may_be_from_another_job":true},"links":[]},
   "errors":null,
   "history":{"recent_runs":{"items":null,"limitations":{"not_supported":true}}},
   "insights":[{"resource":{"type":"queue","uuid":"queue-id"},"current":null,"recent":null,"limitations":{"not_requested":true},"links":[]}],
@@ -173,5 +173,6 @@ const jobDiagnosticsResponse = `{
 
 const jobDiagnosticsGuidance = `{"findings":[
   {"code":"job_running","kind":"finding","message":"The job is running.","evidence":["/details/lifecycle/state"],"limits":[],"next_check":"Inspect the job logs for progress."},
+  {"code":"hosted_provider_refused","kind":"finding","message":"The hosted agents provider reported that it could not start an instance for this job. The cluster's most recent refusal was for the organization's hosted agent concurrency limit.","evidence":["/details/type","/details/lifecycle/state","/capacity/evidence/provider_refused","/capacity/evidence/provider_refused_at","/capacity/evidence/cluster_last_provider_error"],"limits":["The provider reports a job once, when it first cannot start it, and Buildkite keeps the report for about an hour or until the job runs, so it may come before a later start attempt. The error type is the cluster's most recent one and may come from another job. It does not show when capacity will become available."],"next_check":"If this job was refused for the concurrency limit, it stays scheduled and starts when capacity frees up. Review the organization's running hosted jobs and hosted agent limits with an organization administrator."},
   {"code":"future_lead","kind":"lead","message":"Check agents matching queue=deploy & os=<linux>.","evidence":["/capacity/requirements/agent_query_rules/0"],"limits":["Current evidence is not historical."],"next_check":"Inspect current agent availability."}
 ]}`
