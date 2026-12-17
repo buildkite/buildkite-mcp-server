@@ -392,6 +392,7 @@ func TestListBuilds(t *testing.T) {
 			ListByOrgFunc: func(ctx context.Context, org string, opt *buildkite.BuildsListOptions) ([]buildkite.Build, *buildkite.Response, error) {
 				called = true
 				assert.Equal("org", org)
+				assert.Equal([]string{"passed", "running"}, opt.State)
 				return []buildkite.Build{
 					{
 						ID: "123", Number: 1, State: "passed", CreatedAt: &buildkite.Timestamp{},
@@ -415,6 +416,7 @@ func TestListBuilds(t *testing.T) {
 
 		result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), ListBuildsArgs{
 			OrgSlug: "org",
+			State:   "passed, running",
 		})
 		assert.NoError(err)
 		assert.True(called)

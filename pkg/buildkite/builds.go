@@ -112,7 +112,7 @@ type ListBuildsArgs struct {
 	OrgSlug      string `json:"org_slug"`
 	PipelineSlug string `json:"pipeline_slug,omitempty" jsonschema:"Filter builds by pipeline. When omitted, lists builds across all pipelines in the organization"`
 	Branch       string `json:"branch,omitempty" jsonschema:"Filter builds by git branch name"`
-	State        string `json:"state,omitempty" jsonschema:"Filter builds by state (scheduled, running, passed, failed, canceled, skipped)"`
+	State        string `json:"state,omitempty" jsonschema:"Filter builds by state (scheduled, running, passed, failed, canceled, skipped). Separate multiple states with commas, e.g. 'running,scheduled'."`
 	Commit       string `json:"commit,omitempty" jsonschema:"Full commit SHA"`
 	Creator      string `json:"creator,omitempty" jsonschema:"Creator's user UUID (a build's creator.id), or me"`
 	CreatedFrom  string `json:"created_from,omitempty" jsonschema:"RFC 3339 timestamp or YYYY-MM-DD (UTC)"`
@@ -272,7 +272,10 @@ func ListBuilds() (mcp.Tool, mcp.ToolHandlerFor[ListBuildsArgs, any], []string) 
 				options.Branch = []string{args.Branch}
 			}
 			if args.State != "" {
-				options.State = []string{args.State}
+				options.State = strings.Split(args.State, ",")
+				for i, state := range options.State {
+					options.State[i] = strings.TrimSpace(state)
+				}
 			}
 			if args.Commit != "" {
 				options.Commit = args.Commit
