@@ -126,6 +126,8 @@ test('annotation text', async t => {
     'treats backticks in an HTML block as text': ["<pre>undefined method `foo'\n<b>undefined method `bar'</b></pre>", "undefined method `foo'\nundefined method `bar'"],
     'separates table cells and rows': ['<tr><td>a_spec.rb</td><td>failed</td></tr><tr><td>b_spec.rb</td></tr>', 'a_spec.rb\tfailed\nb_spec.rb'],
     'keeps the cells of a row on one line': ['<table>\n  <tr>\n    <th>Test</th>\n    <th>\n      Result\n    </th>\n  </tr>\n  <tr>\n    <td><p>a_spec.rb</p></td>\n    <td>failed &amp; slow</td>\n  </tr>\n</table>\nEnd', 'Test\tResult\na_spec.rb\tfailed & slow\nEnd'],
+    'drops heading and list markers inside table cells': ['<table><tr><td><h3>Suite</h3></td><td><ul><li>Failure</li></ul></td></tr></table>', 'Suite\tFailure'],
+    'drops heading and list markers inside pre blocks': ['<pre>first<li>second</li><h3>third</h3></pre>', 'first\nsecond\nthird\n'],
     'keeps the place of an empty cell': ['<tr><td>a</td><td></td><td>c</td></tr>', 'a\t\tc'],
     'separates list items and lines': ['one<br>two<li>x</li><li>y</li>', 'one\ntwo\nx\ny'],
     'removes a closed comment': ['a <!-- x\n<b> --> b', 'a  b'],
