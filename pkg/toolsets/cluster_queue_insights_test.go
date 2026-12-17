@@ -251,7 +251,7 @@ func TestClusterQueueInsightsAPIErrorsThroughMCP(t *testing.T) {
 }
 
 const queueInsightsResponse = `{
-  "resource":{"type":"queue","uuid":"queue-id"},
+  "resource":{"type":"queue","uuid":"queue-id","key":"linux-builders"},
   "current":{
     "agents":{"observed_at":null,"source_high_watermark_at":null,"values":{"connected":0,"busy":null},"limitations":{"missing_publication":true}},
     "jobs":{"observed_at":"2026-11-12T08:30:00.123456Z","source_high_watermark_at":"2026-11-12T08:29:55Z","values":{"scheduled":3,"running":0},"computed":{"awaiting_execution":3,"in_progress":0},"limitations":{}}
