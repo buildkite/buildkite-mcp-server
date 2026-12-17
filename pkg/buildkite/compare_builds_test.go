@@ -68,8 +68,8 @@ func TestCompareBuildJobsIdentityAndTimings(t *testing.T) {
 	base := []buildkite.Job{
 		{ID: "base-linux", StepKey: "test", Matrix: map[string]any{"os": "linux"}, State: "passed", StartedAt: stamp(10), FinishedAt: stamp(20)},
 		{ID: "base-mac", StepKey: "test", Matrix: map[string]any{"os": "mac"}, State: "failed"},
-		{ID: "base-shard0", StepKey: "parallel", ParallelGroupIndex: testPtr(0), ParallelGroupTotal: testPtr(2), State: "passed"},
-		{ID: "base-shard1", StepKey: "parallel", ParallelGroupIndex: testPtr(1), ParallelGroupTotal: testPtr(2), State: "passed"},
+		{ID: "base-shard0", StepKey: "parallel", ParallelGroupIndex: new(0), ParallelGroupTotal: new(2), State: "passed"},
+		{ID: "base-shard1", StepKey: "parallel", ParallelGroupIndex: new(1), ParallelGroupTotal: new(2), State: "passed"},
 		{ID: "base-no-key", Name: "same name", State: "passed"},
 		{ID: "base-duplicate", StepKey: "duplicate", State: "passed"},
 		{ID: "base-removed", StepKey: "removed", State: "passed"},
@@ -77,8 +77,8 @@ func TestCompareBuildJobsIdentityAndTimings(t *testing.T) {
 	target := []buildkite.Job{
 		{ID: "target-mac", StepKey: "test", Matrix: map[string]any{"os": "mac"}, State: "passed", RetriesCount: 1},
 		{ID: "target-linux", StepKey: "test", Matrix: map[string]any{"os": "linux"}, State: "failed", ScheduledAt: stamp(90), StartedAt: stamp(100), FinishedAt: stamp(130)},
-		{ID: "target-shard1", StepKey: "parallel", ParallelGroupIndex: testPtr(1), ParallelGroupTotal: testPtr(2), State: "failed"},
-		{ID: "target-shard0", StepKey: "parallel", ParallelGroupIndex: testPtr(0), ParallelGroupTotal: testPtr(2), State: "passed"},
+		{ID: "target-shard1", StepKey: "parallel", ParallelGroupIndex: new(1), ParallelGroupTotal: new(2), State: "failed"},
+		{ID: "target-shard0", StepKey: "parallel", ParallelGroupIndex: new(0), ParallelGroupTotal: new(2), State: "passed"},
 		{ID: "target-no-key", Name: "same name", State: "failed"},
 		{ID: "target-duplicate1", StepKey: "duplicate", State: "passed"},
 		{ID: "target-duplicate2", StepKey: "duplicate", State: "passed"},
@@ -98,7 +98,7 @@ func TestCompareBuildJobsIdentityAndTimings(t *testing.T) {
 	require.Nil(t, comparisonDuration(stamp(20), stamp(10)))
 	require.Nil(t, comparisonDuration(nil, stamp(10)))
 	// Different parallel group sizes must not produce misleading timing deltas.
-	require.NotEqual(t, comparisonIdentity(base[2]), comparisonIdentity(buildkite.Job{StepKey: "parallel", ParallelGroupIndex: testPtr(0), ParallelGroupTotal: testPtr(3)}))
+	require.NotEqual(t, comparisonIdentity(base[2]), comparisonIdentity(buildkite.Job{StepKey: "parallel", ParallelGroupIndex: new(0), ParallelGroupTotal: new(3)}))
 }
 
 func TestCompareBuildJobsNameFallback(t *testing.T) {
@@ -112,8 +112,8 @@ func TestCompareBuildJobsNameFallback(t *testing.T) {
 		{"different type", func(j *buildkite.Job) { j.Type = "trigger" }},
 		{"different group", func(j *buildkite.Job) { j.GroupKey = "other" }},
 		{"different matrix", func(j *buildkite.Job) { j.Matrix = map[string]any{"os": "linux"} }},
-		{"different shard", func(j *buildkite.Job) { j.ParallelGroupIndex = testPtr(1) }},
-		{"different parallelism", func(j *buildkite.Job) { j.ParallelGroupTotal = testPtr(3) }},
+		{"different shard", func(j *buildkite.Job) { j.ParallelGroupIndex = new(1) }},
+		{"different parallelism", func(j *buildkite.Job) { j.ParallelGroupTotal = new(3) }},
 		{"key cannot match name", func(j *buildkite.Job) { j.StepKey = job.Name }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,7 +257,7 @@ func TestCompareBuildsBaselineSelection(t *testing.T) {
 				}
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: number + "-job", StepKey: "test", State: state}}}, nil, nil
 			}}
-			args := CompareBuildsArgs{OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42", IncludeLogs: testPtr(false)}
+			args := CompareBuildsArgs{OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42", IncludeLogs: new(false)}
 			if explicit {
 				args.BaselineBuildNumber = "40"
 			}

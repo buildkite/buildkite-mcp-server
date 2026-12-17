@@ -125,7 +125,7 @@ func CreateCluster() (mcp.Tool, mcp.ToolHandlerFor[CreateClusterArgs, any], []st
 		Description: "Create a new cluster in an organization",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create Cluster",
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: new(false),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreateClusterArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreateCluster")
@@ -157,7 +157,7 @@ func UpdateCluster() (mcp.Tool, mcp.ToolHandlerFor[UpdateClusterArgs, any], []st
 		Description: "Update an existing cluster's name, description, emoji, color, or default queue",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update Cluster",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdateClusterArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdateCluster")

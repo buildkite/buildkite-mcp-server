@@ -317,6 +317,11 @@ func TestMinimumAccessInstructionsAndPrompts(t *testing.T) {
 	}
 	require.Contains(t, instructions, "only follow steps for tools advertised in this session")
 	require.Equal(t, BuildkiteServerInstructions([]string{"all"}, false, WithMinimumAccess(true)), instructions)
+	resources, err := session.ListResources(ctx, nil)
+	require.NoError(t, err)
+	for _, resource := range resources.Resources {
+		require.NotEqual(t, buildkite.QueueInsightsAppURI, resource.URI)
+	}
 	prompts, err := session.ListPrompts(ctx, nil)
 	require.NoError(t, err)
 	for _, prompt := range prompts.Prompts {

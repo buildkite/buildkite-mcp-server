@@ -49,10 +49,6 @@ func paginationFromArgs(page, perPage int) buildkite.ListOptions {
 	}
 }
 
-func boolPtr(b bool) *bool {
-	return &b
-}
-
 func mcpTextResult(span trace.Span, result any) (*mcp.CallToolResult, any, error) {
 	sanitized, err := marshalSanitizedJSON(result)
 	if err != nil {
@@ -84,10 +80,12 @@ func marshalSanitizedJSON(result any) ([]byte, error) {
 
 	var sanitized []byte
 	switch result.(type) {
-	case *PaginatedResult[buildkite.Annotation], *BuildFailureSummary:
+	case *PaginatedResult[buildkite.Annotation]:
 		// Raw annotation bodies may contain Markdown code or literal HTML.
 		sanitized, err = sanitize.SanitizeJSONBytes(r, "body")
-	case *buildkite.JobDiagnostics, jobErrorTail, *LogResponse:
+	case *buildkite.JobDiagnostics, jobErrorTail, *LogResponse, *BuildFailureSummary, *PaginatedResult[buildkite.FailedExecution]:
+		// Logs, test failures and raw annotation bodies are not rendered HTML.
+		// The HTML filter would drop text such as "#<User id: 1>" from them.
 		sanitized, err = sanitize.SanitizePlainTextJSONBytes(r)
 	default:
 		sanitized, err = sanitize.SanitizeJSONBytes(r)
@@ -227,10 +225,16 @@ func isIdentifierKey(key string) bool {
 	return key == "id" || strings.HasSuffix(key, "_id") || key == "test_suite_slug"
 }
 
+// isUnshortenedKey reports whether limitJSONValue must keep a key's value whole.
+// Clients compare states exactly, so a shortened state such as "ti…" misleads.
+func isUnshortenedKey(key string) bool {
+	return key == "state" || isIdentifierKey(key)
+}
+
 func limitJSONValue(value any, stringLimit int, context string) (any, bool) {
 	switch value := value.(type) {
 	case string:
-		if isIdentifierKey(context) {
+		if isUnshortenedKey(context) {
 			return value, false
 		}
 		limited, truncated := truncateUTF8Bytes(value, stringLimit)

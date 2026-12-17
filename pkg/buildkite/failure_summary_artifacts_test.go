@@ -249,7 +249,7 @@ func TestGetBuildFailureSummaryArtifactScope(t *testing.T) {
 	}{
 		{name: "scope not granted", scopes: "read_builds, read_build_logs, read_suites"},
 		{name: "scope granted", scopes: "read_builds, read_artifacts , read_suites", wantRead: true},
-		{name: "explicit opt-out with scope", scopes: "read_builds,read_artifacts", include: boolPtr(false)},
+		{name: "explicit opt-out with scope", scopes: "read_builds,read_artifacts", include: new(false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, requested := perJobArtifactsClient(t, map[string]int{"job-failed": 1}, nil)
@@ -437,15 +437,15 @@ func TestLimitFailureSummaryCollectionsDropsArtifactsBeforeAnnotations(t *testin
 	annotations := make([]FailureSummaryAnnotation, 3)
 	for i := range annotations {
 		annotations[i] = FailureSummaryAnnotation{
-			AnnotationSummary: AnnotationSummary{ID: fmt.Sprintf("annotation-%d", i), Style: "error"},
-			Body:              "failure",
+			ID: fmt.Sprintf("annotation-%d", i), Style: "error",
+			Body: "failure",
 		}
 	}
 	result := BuildFailureSummary{
 		Build: BuildFailureSummaryBuild{BuildSummary: BuildSummary{Number: 1, State: "failed"}},
 		Jobs: []FailureSummaryJob{{
-			JobSummary: JobSummary{ID: "job-failed", State: "failed"},
-			Artifacts:  failureSummaryArtifacts(failureSummaryTestArtifacts("job-failed", maxFailureSummaryArtifacts)),
+			ID: "job-failed", State: "failed",
+			Artifacts: failureSummaryArtifacts(failureSummaryTestArtifacts("job-failed", maxFailureSummaryArtifacts)),
 		}},
 		Annotations: annotations,
 	}

@@ -1152,12 +1152,12 @@ steps:
 	args := UpdatePipelineArgs{
 		OrgSlug:                "org",
 		PipelineSlug:           "test-pipeline",
-		Name:                   testPtr("Test Pipeline"),
-		ClusterID:              testPtr("abc-123"),
-		Description:            testPtr("A test pipeline"),
-		Configuration:          testPtr(testPipelineDefinition),
-		RepositoryURL:          testPtr("https://example.com/repo.git"),
-		SkipQueuedBranchBuilds: testPtr(false),
+		Name:                   new("Test Pipeline"),
+		ClusterID:              new("abc-123"),
+		Description:            new("A test pipeline"),
+		Configuration:          new(testPipelineDefinition),
+		RepositoryURL:          new("https://example.com/repo.git"),
+		SkipQueuedBranchBuilds: new(false),
 		Tags:                   []string{"tag1", "tag2"},
 	}
 	result, _, err := handler(ctx, request, args)
@@ -1200,7 +1200,7 @@ func TestUpdatePipelineOmittedFieldsAndEmptyTags(t *testing.T) {
 	_, _, err := handler(ctx, request, UpdatePipelineArgs{
 		OrgSlug:                   "org",
 		PipelineSlug:              "test-pipeline",
-		CancelRunningBranchBuilds: testPtr(false),
+		CancelRunningBranchBuilds: new(false),
 		Tags:                      []string{},
 	})
 	assert.NoError(err)

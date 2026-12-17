@@ -22,6 +22,14 @@ steps:
       plugins:
         - mise#v1.1.5: ~
 
+    - name: ":go: fix"
+      command: make fix-check
+      env:
+        GOCACHE: /gocache
+        GOMODCACHE: /gomodcache
+      plugins:
+        - mise#v1.1.5: ~
+
     - name: ":go: test"
       artifact_paths:
         - cover-tree.svg
@@ -33,6 +41,11 @@ steps:
       env:
         GOCACHE: /gocache
         GOMODCACHE: /gomodcache
+      plugins:
+        - mise#v1.1.5: ~
+
+    - name: ":node: widget test"
+      command: make test-widget
       plugins:
         - mise#v1.1.5: ~
 

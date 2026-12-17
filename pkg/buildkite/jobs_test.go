@@ -103,17 +103,13 @@ func testJobAgent() buildkite.Agent {
 	}
 }
 
-func intPtr(value int) *int {
-	return &value
-}
-
 func TestUnblockJob(t *testing.T) {
 	// Test tool definition
 	t.Run("ToolDefinition", func(t *testing.T) {
 		tool, _, _ := UnblockJob()
 		assert.Equal(t, "unblock_job", tool.Name)
 		assert.Contains(t, tool.Description, "Unblock a blocked job")
-		assert.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+		assert.Equal(t, new(true), tool.Annotations.DestructiveHint)
 	})
 
 	// Test successful unblock
@@ -225,7 +221,7 @@ func TestRetryJob(t *testing.T) {
 		tool, _, _ := RetryJob()
 		assert.Equal(t, "retry_job", tool.Name)
 		assert.Contains(t, tool.Description, "Retry")
-		assert.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+		assert.Equal(t, new(true), tool.Annotations.DestructiveHint)
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -394,7 +390,7 @@ func TestListJobs(t *testing.T) {
 				assert.Equal(t, "test-pipeline", pipeline)
 				assert.Equal(t, "123", buildNumber)
 				return buildkite.JobsList{
-					Items: []buildkite.Job{{ID: "job-1", Name: "test", State: "passed", Command: "go test ./...", ExitStatus: intPtr(0)}},
+					Items: []buildkite.Job{{ID: "job-1", Name: "test", State: "passed", Command: "go test ./...", ExitStatus: new(0)}},
 					Links: buildkite.JobsListLinks{Next: "https://api.buildkite.com/v2/...?after=cursor2"},
 				}, &buildkite.Response{Response: &http.Response{StatusCode: 200}}, nil
 			},
@@ -410,7 +406,7 @@ func TestListJobs(t *testing.T) {
 			State:              "passed, failed",
 			StepKey:            "test-step",
 			GroupKey:           "test-group",
-			IncludeRetriedJobs: boolPtr(false),
+			IncludeRetriedJobs: new(false),
 			PerPage:            50,
 			After:              "cursor1",
 		})
@@ -440,7 +436,7 @@ func TestListJobs(t *testing.T) {
 					Name:            "test",
 					State:           "failed",
 					Command:         "go test ./...",
-					ExitStatus:      intPtr(1),
+					ExitStatus:      new(1),
 					SoftFailed:      true,
 					SignalReason:    "agent_stop",
 					StepKey:         "test",
@@ -601,7 +597,7 @@ func TestListJobs(t *testing.T) {
 						RetrySource:        &buildkite.JobRetrySource{JobID: "job-0", RetryType: "manual"},
 						SoftFailed:         true,
 						Unblockable:        true,
-						ParallelGroupIndex: intPtr(1), ParallelGroupTotal: intPtr(3),
+						ParallelGroupIndex: new(1), ParallelGroupTotal: new(3),
 						BuildURL: "https://api.buildkite.com/v2/builds/123", ClusterID: "cluster-1",
 						ClusterQueueURL: "https://api.buildkite.com/v2/queues/queue-1", AgentQueryRules: []string{"queue=test"},
 					}},
@@ -634,8 +630,8 @@ func TestListJobs(t *testing.T) {
 		assert.Equal(t, &buildkite.JobRetrySource{JobID: "job-0", RetryType: "manual"}, job.RetrySource)
 		assert.True(t, job.SoftFailed)
 		assert.True(t, job.Unblockable)
-		assert.Equal(t, intPtr(1), job.ParallelGroupIndex)
-		assert.Equal(t, intPtr(3), job.ParallelGroupTotal)
+		assert.Equal(t, new(1), job.ParallelGroupIndex)
+		assert.Equal(t, new(3), job.ParallelGroupTotal)
 		assert.Equal(t, buildkite.JobsListLink("https://api.buildkite.com/v2/jobs?after=next"), jobs.Links.Next)
 		assert.NotContains(t, text, "build_url")
 		assert.NotContains(t, text, "cluster_id")
@@ -1099,7 +1095,7 @@ func TestCancelJob(t *testing.T) {
 		assert.Equal(t, "cancel_job", tool.Name)
 		assert.Contains(t, tool.Description, "cancel_build")
 		assert.False(t, tool.Annotations.ReadOnlyHint)
-		assert.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+		assert.Equal(t, new(true), tool.Annotations.DestructiveHint)
 		assert.Equal(t, []string{"write_builds"}, scopes)
 	})
 

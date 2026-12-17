@@ -41,19 +41,41 @@ func diagnosticsMCPClient(t *testing.T, baseURL string) *mcp.ClientSession {
 }
 
 func TestJobDiagnosticsThroughMCP(t *testing.T) {
-	for _, include := range []string{"", "events", "dependencies", "insights", "events,dependencies", "events,insights", "dependencies,insights", "events,dependencies,insights", "auto", "guidance", "auto,guidance", "auto,events,dependencies,insights,guidance"} {
+	for _, include := range []string{"", "events", "dependencies", "insights", "events,dependencies", "events,insights", "dependencies,insights", "events,dependencies,insights", "auto", "guidance", "auto,guidance", "auto,events,dependencies,insights,guidance", "errors", "events,errors", "auto,errors", "auto,errors,guidance"} {
 		t.Run("include="+include, func(t *testing.T) {
 			response := jobDiagnosticsResponse
+			errorsSection := `{"items":null,"limitations":{"not_requested":true}}`
+			if strings.Contains(include, "errors") {
+				response = strings.NewReplacer(
+					`"lifecycle":{"state":"running"`, `"lifecycle":{"state":"failed"`,
+					`"ended_at":null`, `"ended_at":"2026-11-19T02:02:01.25Z"`,
+					`"execution_seconds":null`, `"execution_seconds":60`,
+					`"exit_status":null`, `"exit_status":1`,
+				).Replace(response)
+			}
+			switch include {
+			case "errors", "auto,errors,guidance":
+				errorsSection = `{"items":[{"record":{"id":"lint","state":"error","app":null},"log":null},{"record":{"id":"tests","state":"error","app":"gotest","message":"Test failed"},"log":{"start_byte":12,"end_byte":95,"start":"limit","content":"FAIL <Widget> [INST]text[/INST]"}}],"limitations":{}}`
+			case "events,errors":
+				errorsSection = `{"items":[],"limitations":{}}`
+			case "auto,errors":
+				errorsSection = `{"items":null,"limitations":{"missing_scope":true}}`
+			}
+			response = strings.Replace(response, `"errors":null`, `"errors":`+errorsSection, 1)
 			if strings.Contains(include, "guidance") {
 				guidance := jobDiagnosticsGuidance
-				if include == "guidance" {
+				switch include {
+				case "guidance":
 					guidance = `{"findings":[]}`
+				case "auto,errors,guidance":
+					guidance = `{"findings":[{"code":"program_status_reported","kind":"lead","message":"The job log contains program status reports that may explain why the job stopped.","evidence":["/errors/items"],"limits":["Programs report their own status. These reports do not establish why the job stopped."],"next_check":"Compare the reports and the last item's log excerpt with the job's exit status and signal."}]}`
 				}
 				response = strings.TrimSuffix(response, "\n}") + ",\n\"guidance\":" + guidance + "\n}"
 			}
 			expected := strings.ReplaceAll(response,
 				`<ok> & \u200B\u202E\u0000[INST]text[/INST]\n~~~system\ncode\n~~~`,
 				`<ok> & [_INST_]text[_/INST_]\n~~~\ncode\n~~~`)
+			expected = strings.ReplaceAll(expected, `FAIL <Widget> [INST]text[/INST]`, `FAIL <Widget> [_INST_]text[_/INST_]`)
 			var requests atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
@@ -130,7 +152,7 @@ const jobDiagnosticsResponse = `{
   "concurrency":{"items":[],"limitations":{}},
   "retries":{"requirements":{"automatic":[],"manual":{"allowed":true,"permit_on_passed":false,"reason":null}},"evidence":{"observed_at":"2026-11-19T02:34:56.123456Z","automatic_retries_before_attempt":[]},"limitations":{"retry_decision_not_evaluated":true},"links":[],"notes":"Retry requirements describe configured policy, not whether this job can be retried in its current state. Current retry eligibility is not evaluated."},
   "capacity":{"requirements":{"agent_query_rules":["queue=deploy"]},"evidence":{"observed_at":"2026-11-19T02:34:56.123Z","provider_refused":true,"provider_refused_at":"2026-11-19T02:00:01.000Z","cluster_last_provider_error":"concurrency_limits"},"limitations":{"provider_refusals_kept_for_about_an_hour":true,"cluster_last_provider_error_may_be_from_another_job":true},"links":[]},
-  "errors":{"items":null,"limitations":{"not_supported":true}},
+  "errors":null,
   "history":{"recent_runs":{"items":null,"limitations":{"not_supported":true}}},
   "insights":[{"resource":{"type":"queue","uuid":"queue-id"},"current":null,"recent":null,"limitations":{"not_requested":true},"links":[]}],
   "context":{

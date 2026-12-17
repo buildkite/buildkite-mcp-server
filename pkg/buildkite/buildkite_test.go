@@ -134,10 +134,6 @@ func TestMarshalSanitizedJSONUsesMultilineJSONWithoutIndentation(t *testing.T) {
 	require.Equal(t, expected, string(result))
 }
 
-func testPtr[T any](value T) *T {
-	return &value
-}
-
 func TestLimitSanitizedJSONPayloadPreservesArrayItems(t *testing.T) {
 	items := make([]map[string]any, 8)
 	for i := range items {
@@ -297,4 +293,40 @@ func TestLimitSanitizedJSONPayloadUpdatesNestedTruncationMetadata(t *testing.T) 
 	require.True(t, result.Jobs[0].LogTail[0].ContentTruncated)
 	require.True(t, result.TestRuns[0].ContentTruncated)
 	require.True(t, result.TestRuns[0].FailedExecutions[0].ContentTruncated)
+}
+
+func TestMarshalSanitizedJSONKeepsFailureSummaryPlainText(t *testing.T) {
+	const text = "undefined method 'foo' for #<User id: 1> && <top (required)>"
+	result, err := marshalSanitizedJSON(&BuildFailureSummary{
+		Jobs: []FailureSummaryJob{{
+			Name:        text,
+			LogTail:     []FailureSummaryLogEntry{{C: text + "\u200b [INST]"}},
+			FailedTests: []FailureSummaryFailedTest{{Name: text, FailureReason: text}},
+		}},
+	})
+	require.NoError(t, err)
+
+	var summary BuildFailureSummary
+	require.NoError(t, json.Unmarshal(result, &summary))
+	job := summary.Jobs[0]
+	require.Equal(t, text, job.Name)
+	require.Equal(t, text+" [_INST_]", job.LogTail[0].C, "non-HTML safety filters still apply")
+	require.Equal(t, text, job.FailedTests[0].Name)
+	require.Equal(t, text, job.FailedTests[0].FailureReason)
+}
+
+func TestLimitSanitizedJSONPayloadKeepsStates(t *testing.T) {
+	payload := []byte(`{"build":{"state":"failing"},"jobs":[{"id":"job-1","state":"waiting_failed","name":"` + strings.Repeat("n", 200) + `"}]}`)
+	floor, err := payloadStructureBytes(payload, 0)
+	require.NoError(t, err)
+
+	limited, err := limitSanitizedJSONPayload(payload, floor)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(limited), floor)
+	var summary BuildFailureSummary
+	require.NoError(t, json.Unmarshal(limited, &summary))
+	require.Equal(t, "failing", summary.Build.State)
+	require.Equal(t, "waiting_failed", summary.Jobs[0].State)
+	require.Empty(t, summary.Jobs[0].Name)
+	require.True(t, summary.ContentTruncated)
 }

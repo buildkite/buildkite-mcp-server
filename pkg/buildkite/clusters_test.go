@@ -135,7 +135,7 @@ func TestCreateCluster(t *testing.T) {
 
 	tool, handler, scopes := CreateCluster()
 	assert.Equal("create_cluster", tool.Name)
-	assert.Equal(boolPtr(false), tool.Annotations.DestructiveHint)
+	assert.Equal(new(false), tool.Annotations.DestructiveHint)
 	assert.Contains(scopes, "write_clusters")
 
 	request := createMCPRequest(t, map[string]any{})
@@ -174,14 +174,14 @@ func TestUpdateCluster(t *testing.T) {
 
 	tool, handler, scopes := UpdateCluster()
 	assert.Equal("update_cluster", tool.Name)
-	assert.Equal(boolPtr(true), tool.Annotations.DestructiveHint)
+	assert.Equal(new(true), tool.Annotations.DestructiveHint)
 	assert.Contains(scopes, "write_clusters")
 
 	request := createMCPRequest(t, map[string]any{})
 	result, _, err := handler(ctx, request, UpdateClusterArgs{
 		OrgSlug:   "org",
 		ClusterID: "cluster-id",
-		Name:      testPtr("updated-name"),
+		Name:      new("updated-name"),
 	})
 	assert.NoError(err)
 
@@ -218,7 +218,7 @@ func TestUpdateClusterSendsExplicitEmptyString(t *testing.T) {
 	_, _, err := handler(ctx, request, UpdateClusterArgs{
 		OrgSlug:     "org",
 		ClusterID:   "cluster-id",
-		Description: testPtr(""),
+		Description: new(""),
 	})
 	assert.NoError(err)
 }
@@ -263,7 +263,7 @@ func TestUpdateClusterWithError(t *testing.T) {
 	result, _, err := handler(ctx, request, UpdateClusterArgs{
 		OrgSlug:   "org",
 		ClusterID: "cluster-id",
-		Name:      testPtr("updated-name"),
+		Name:      new("updated-name"),
 	})
 	assert.NoError(err)
 	assert.True(result.IsError)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -57,7 +58,7 @@ type GetBuildFailureSummaryArgs struct {
 	PipelineSlug           string `json:"pipeline_slug"`
 	BuildNumber            string `json:"build_number"`
 	LogTail                int    `json:"log_tail,omitempty" jsonschema:"Log lines to include for each failed, timed-out, canceled, or promised-failing job (default 50, max 200)"`
-	MaxJobs                int    `json:"max_jobs,omitempty" jsonschema:"Maximum problem jobs to return (default 10, server may enforce a lower maximum, absolute max 50). Blocking failed, timed-out, and expired jobs fill the limit first, followed by canceled jobs, then soft-failed jobs. Unless include_never_ran_jobs is false, remaining slots are filled first by jobs stopped by a failed dependency (waiting_failed, blocked_failed, unblocked_failed), then by broken jobs excluded by pipeline configuration."`
+	MaxJobs                int    `json:"max_jobs,omitempty" jsonschema:"Default 10, max 50 or a lower server limit. Priority: blocking failures, timeouts and expired jobs, then canceled jobs, then soft failures. If include_never_ran_jobs is true, dependency failures precede broken jobs in the remaining slots."`
 	MaxAnnotations         int    `json:"max_annotations,omitempty" jsonschema:"Maximum error or warning annotations to return (default 20, max 100); the server scans at most 500 total annotations"`
 	MaxTestRuns            int    `json:"max_test_runs,omitempty" jsonschema:"Maximum Test Engine runs to scan for failure details of the returned failed tests (default 5, max 20); the runs holding the most returned failed tests are scanned first"`
 	MaxFailedTests         int    `json:"max_failed_tests,omitempty" jsonschema:"Maximum failed Test Engine tests to return for the build (default 50, max 100)"`
@@ -376,7 +377,7 @@ func failureSummaryAnnotations(annotations []buildkite.Annotation, limit int) ([
 			truncated = true
 			continue
 		}
-		body, bodyTruncated := truncateUTF8Bytes(annotation.Body, failureSummaryEntryContentByteLimit)
+		body, bodyTruncated := truncateUTF8Bytes(stripANSI(annotation.Body), failureSummaryEntryContentByteLimit)
 		results = append(results, FailureSummaryAnnotation{
 			AnnotationSummary: summarizeAnnotations([]buildkite.Annotation{annotation})[0],
 			Body:              body,
@@ -392,9 +393,9 @@ func loadFailureAnnotations(ctx context.Context, client AnnotationsClient, args 
 
 	for pagesScanned := range failureSummaryAnnotationScanPages {
 		annotations, response, err := client.ListByBuild(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, &buildkite.AnnotationListOptions{
-			ListOptions: buildkite.ListOptions{Page: page, PerPage: failureSummaryAnnotationPageSize},
-			Scope:       "all",
-			BodyFormat:  annotationBodyFormatRaw,
+			Page: page, PerPage: failureSummaryAnnotationPageSize,
+			Scope:      "all",
+			BodyFormat: annotationBodyFormatRaw,
 		})
 		if err != nil {
 			if isBuildkiteUnauthorized(err) {
@@ -511,7 +512,7 @@ func loadFailureArtifacts(ctx context.Context, client ArtifactsClient, args GetB
 			// Fetch a full page, not just limit, so ranking can lift a useful
 			// artifact uploaded after the job's first few.
 			artifacts, response, err := client.ListByJob(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, sourceJobs[index].ID, &buildkite.ArtifactListOptions{
-				ListOptions: buildkite.ListOptions{Page: 1, PerPage: failureSummaryArtifactPageSize},
+				Page: 1, PerPage: failureSummaryArtifactPageSize,
 			})
 			fetched[index] = jobArtifacts{
 				artifacts: artifacts,
@@ -851,9 +852,9 @@ func loadFailureJobTests(ctx context.Context, deps ToolDependencies, args GetBui
 			// its failure as a soft fail that cannot fail the build, so it is
 			// never a failure cause. The result tag alone would keep it.
 			tests, response, err := deps.BuildTestsClient.List(ctx, args.OrgSlug, build.ID, &buildkite.BuildTestsListOptions{
-				ListOptions: buildkite.ListOptions{Page: 1, PerPage: maxTests},
-				State:       "enabled",
-				Tags:        fmt.Sprintf("build.job_id:%s,result:^failed", anchor.job.ID),
+				Page: 1, PerPage: maxTests,
+				State: "enabled",
+				Tags:  fmt.Sprintf("build.job_id:%s,result:^failed", anchor.job.ID),
 			})
 			if err != nil {
 				anchor.err = err
@@ -1029,8 +1030,8 @@ func loadFailureJobTests(ctx context.Context, deps ToolDependencies, args GetBui
 				matched = true
 				target.entry.RunID = run.ID
 				target.entry.TestSuiteSlug = run.Suite.Slug
-				target.entry.FailureReason = execution.FailureReason
-				target.entry.FailureExpanded = execution.FailureExpanded
+				target.entry.FailureReason = stripANSI(execution.FailureReason)
+				target.entry.FailureExpanded = stripFailureExpandedANSI(execution.FailureExpanded)
 			}
 			if matched {
 				// An execution tagged with a job that returned no entry for this
@@ -1231,6 +1232,38 @@ func consumeFailureSummaryBytes(size int, entryRemaining, sectionRemaining *int)
 	*entryRemaining -= size
 	*sectionRemaining -= size
 	return true
+}
+
+// ansiRe matches complete string sequences (OSC, DCS, SOS, PM, APC), CSI
+// sequences, and short escapes. A string sequence left open on its line matches
+// only as a short escape, so the text after it is kept.
+var ansiRe = regexp.MustCompile(`\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)` +
+	`|\x1b[PX^_][^\x1b\n]*\x1b\\` +
+	`|\x1b\[[0-?]*[ -/]*[@-~]?` +
+	`|\x1b[ -/]*[0-~]?`)
+
+func stripANSI(s string) string {
+	return ansiRe.ReplaceAllString(s, "")
+}
+
+// stripFailureExpandedANSI removes terminal colors before size limits apply.
+// Sanitizing later removes only the escape byte, leaving text such as "[31m".
+func stripFailureExpandedANSI(values []buildkite.FailureExpanded) []buildkite.FailureExpanded {
+	stripLines := func(lines []string) []string {
+		result := make([]string, len(lines))
+		for i, line := range lines {
+			result[i] = stripANSI(line)
+		}
+		return result
+	}
+	result := make([]buildkite.FailureExpanded, len(values))
+	for i, value := range values {
+		result[i] = buildkite.FailureExpanded{
+			Backtrace: stripLines(value.Backtrace),
+			Expanded:  stripLines(value.Expanded),
+		}
+	}
+	return result
 }
 
 func limitFailureExpanded(values []buildkite.FailureExpanded, entryRemaining, sectionRemaining *int) ([]buildkite.FailureExpanded, bool) {
@@ -1623,6 +1656,7 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 
 	return mcp.Tool{
 		Name: "get_build_failure_summary",
+		Meta: mcp.Meta{"ui": map[string]any{"resourceUri": FailureSummaryAppURI}},
 		Description: "Diagnose a whole-build failure in one call. " +
 			"Returns build.state, build.job_state_counts (every job's state tally; when present, confirms whether returned jobs are the only problems without list_jobs), terminal problem jobs, canceled jobs, promised failures from running jobs, soft-failed jobs (soft_failed true: the step's soft_fail allowed that exit status, so they did not block the build; soft_failed is authoritative, no pipeline configuration read needed; listed after blocking failures and canceled jobs — not proof the problem is harmless, but do not dig into their logs, retry, or fix them unless the user asks or evidence links them to the reported failure), and, unless include_never_ran_jobs is false, jobs that never ran in the remaining max_jobs slots (waiting_failed/blocked_failed/unblocked_failed: failed dependency; broken: excluded by pipeline configuration — no logs, never the cause), and size-bounded logs, annotations, and failed Test Engine tests. Each terminal failed or timed-out job carries failed_tests (only enabled tests whose every execution within that job failed, with failure_reason and failure_expanded (expected vs actual, backtrace) from that job's newest failed execution) and failed_tests_status ('found', 'none_recorded', 'ingestion_pending', or 'unavailable'). Empty or absent failed_tests does NOT mean tests passed: follow failed_tests_hint and use log_tail as the authoritative fallback. Call get_failed_executions (test_suite_slug, run_id; page past 100 if needed) only for tests missing that detail: failure_detail_status 'not_retrieved', content_truncated, or include_failure_expanded false. When run_id is absent, the suite has several runs for this build or none: list them with get_build_test_engine_runs and query each. Tests include Test Engine labels such as 'flaky' and executions_count_by_result within that job (failed: 2 means the first run and retry both failed, so logs can report more failures than failed_tests lists); no extra test calls are needed for these fields. If a failed test is labeled 'flaky', do not stop at the label: trace the actual error (failure_reason, failure_expanded, or the job log) and propose a permanent fix. Never conclude a failure is flaky from a PR or commit title alone. Retry the job with retry_job only when the user explicitly permits it. When artifact listings are enabled and accessible, returned failed, timed-out, and canceled jobs include uploaded artifacts (max_artifacts shared across jobs; ranked: failed-test files, screenshots, then logs; artifacts_truncated when more exist). Uploaded test logs and screenshots often hold the server-side error a job log lacks. Unrendered annotation content is in body (Markdown or HTML; safety filtering applies); artifact:// references name artifacts of this build, fetchable with list_artifacts_for_build and get_artifact.",
 		Annotations: &mcp.ToolAnnotations{
@@ -1661,10 +1695,8 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 		)
 
 		build, buildResponse, err := deps.BuildsClient.Get(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, &buildkite.BuildGetOptions{
-			BuildsListOptions: buildkite.BuildsListOptions{
-				ExcludeJobs:     true,
-				ExcludePipeline: true,
-			},
+			ExcludeJobs:       true,
+			ExcludePipeline:   true,
 			IncludeTestEngine: true,
 		})
 		if err != nil {
@@ -1851,6 +1883,10 @@ func GetBuildFailureSummary() (mcp.Tool, mcp.ToolHandlerFor[GetBuildFailureSumma
 			attribute.Int("artifact_count", artifactCount),
 		)
 
-		return mcpTextResultWithByteLimit(span, &result, contentLimit)
+		response, output, err := mcpTextResultWithByteLimit(span, &result, contentLimit)
+		if err == nil && !response.IsError {
+			response.Meta = mcp.Meta{"ui_capabilities": deps.FailureSummary.UICapabilities}
+		}
+		return response, output, err
 	}, requiredScopes
 }

@@ -67,7 +67,7 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 				require.Equal(t, []string{"failed", "timed_out", "expired"}, options.State)
 				require.Equal(t, defaultFailureSummaryJobs+1, options.PerPage)
 				return buildkite.JobsList{Items: []buildkite.Job{
-					{ID: "job-failed", Name: "compile", State: "failed", Command: "make build", ExitStatus: testPtr(1)},
+					{ID: "job-failed", Name: "compile", State: "failed", Command: "make build", ExitStatus: new(1)},
 					{ID: "job-promised", Name: "tests", State: "running", PromisedExitStatus: &promisedExitStatus},
 					{ID: "job-running", Name: "unrelated", State: "running"},
 				}}, &buildkite.Response{}, nil
@@ -145,7 +145,7 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 		PipelineSlug:        "pipeline",
 		BuildNumber:         "42",
 		LogTail:             2,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 	require.False(t, callResult.IsError)
@@ -260,7 +260,7 @@ func TestGetBuildFailureSummaryPrioritizesFailuresAndCanceledJobsBeforeDownstrea
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1", MaxJobs: 3,
 		IncludeLogs: &include, IncludeAnnotations: &include,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 
@@ -493,7 +493,7 @@ func TestGetBuildFailureSummaryIncludesExpiredAndDownstreamFailedJobsWithoutLogs
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1",
 		IncludeAnnotations:  &include,
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 
@@ -920,7 +920,7 @@ func TestReadFailureLogTailBoundsEntryContent(t *testing.T) {
 
 func TestBoundFailureLogEntriesReportsPartialEntryTruncation(t *testing.T) {
 	entries, omitted, truncated := boundFailureLogEntries([]FailureSummaryLogEntry{{
-		TerseLogEntry: TerseLogEntry{C: "123456"},
+		C: "123456",
 	}}, 5)
 
 	require.Len(t, entries, 1)
@@ -971,7 +971,7 @@ func TestLimitFailureSummaryLogCollectionsRetainsNewestRowsAndUpdatesMetadata(t 
 		result.Jobs[i].LogTail = make([]FailureSummaryLogEntry, entriesPerJob)
 		for row := range result.Jobs[i].LogTail {
 			result.Jobs[i].LogTail[row] = FailureSummaryLogEntry{
-				TerseLogEntry: TerseLogEntry{C: "0123456789", RN: int64(row)},
+				C: "0123456789", RN: int64(row),
 			}
 		}
 	}
@@ -1120,21 +1120,19 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 			require.Equal(t, "enabled", opt.State, "muted and skipped tests are never failure causes")
 			require.Equal(t, defaultFailureSummaryFailedTests, opt.PerPage)
 			return []buildkite.TestWithMetrics{
-				{Test: buildkite.Test{
+				{
 					ID:       "test-a",
 					Name:     "a always fails",
 					Scope:    "Feature A",
 					Location: "./spec/a_spec.rb:1",
 					URL:      "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a",
 					WebURL:   "https://buildkite.com/organizations/org/analytics/suites/suite-1/tests/test-a",
-					Labels:   []string{"flaky", "slow"},
-				}, ExecutionsCountByResult: map[string]int{"failed": 2, "passed": 0}},
-				{Test: buildkite.Test{
+					Labels:   []string{"flaky", "slow"}, ExecutionsCountByResult: map[string]int{"failed": 2, "passed": 0}},
+				{
 					ID:       "test-b",
 					Name:     "b always fails",
 					Location: "./spec/b_spec.rb:2",
-					URL:      "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-b",
-				}},
+					URL:      "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-b"},
 			}, &buildkite.Response{}, nil
 		},
 	}
@@ -1149,7 +1147,15 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 			require.True(t, opt.IncludeFailureExpanded, "expanded failure details are requested by default")
 			return []buildkite.FailedExecution{
 				{TestID: "test-a", FailureReason: "older failure", CreatedAt: older},
-				{TestID: "test-a", FailureReason: "newest failure", CreatedAt: newer},
+				{
+					TestID:        "test-a",
+					FailureReason: "\x1b[2mexpect(\x1b[22m\x1b[31m#<User id: 1>\x1b[39m)",
+					FailureExpanded: []buildkite.FailureExpanded{{
+						Expanded:  []string{"\x1b[32m- it's <b>bold</b>\x1b[0m"},
+						Backtrace: []string{"\x1b[90ma_spec.rb:1:in <top (required)>\x1b[0m"},
+					}},
+					CreatedAt: newer,
+				},
 				{TestID: "test-rescued", FailureReason: "passed on retry", CreatedAt: older},
 				{TestID: "test-b", FailureReason: "b failed", CreatedAt: older},
 			}, &buildkite.Response{}, nil
@@ -1166,7 +1172,7 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 	_, handler, _ := GetBuildFailureSummary()
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42",
-		IncludeNeverRanJobs: boolPtr(true),
+		IncludeNeverRanJobs: new(true),
 	})
 	require.NoError(t, err)
 	require.False(t, callResult.IsError)
@@ -1187,7 +1193,11 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 	require.Len(t, anchor.FailedTests, 2)
 
 	require.Equal(t, "test-a", anchor.FailedTests[0].TestID)
-	require.Equal(t, "newest failure", anchor.FailedTests[0].FailureReason)
+	require.Equal(t, "expect(#<User id: 1>)", anchor.FailedTests[0].FailureReason, "colors are removed and plain text survives")
+	require.Equal(t, []buildkite.FailureExpanded{{
+		Expanded:  []string{"- it's <b>bold</b>"},
+		Backtrace: []string{"a_spec.rb:1:in <top (required)>"},
+	}}, anchor.FailedTests[0].FailureExpanded)
 	require.Equal(t, "suite-1", anchor.FailedTests[0].TestSuiteSlug)
 	require.Equal(t, "run-1", anchor.FailedTests[0].RunID)
 	require.Equal(t, []string{"flaky", "slow"}, anchor.FailedTests[0].Labels)
@@ -1213,12 +1223,11 @@ func TestGetBuildFailureSummaryIncludeFailureExpandedOptOut(t *testing.T) {
 	}
 	buildTestsClient := &MockBuildTestsClient{
 		ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
-			return []buildkite.TestWithMetrics{{Test: buildkite.Test{
+			return []buildkite.TestWithMetrics{{
 				ID:       "test-a",
 				Name:     "a always fails",
 				Location: "./spec/a_spec.rb:1",
-				URL:      "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a",
-			}}}, &buildkite.Response{}, nil
+				URL:      "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"}}, &buildkite.Response{}, nil
 		},
 	}
 	executionsCalls := 0
@@ -1244,7 +1253,7 @@ func TestGetBuildFailureSummaryIncludeFailureExpandedOptOut(t *testing.T) {
 	callResult, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetBuildFailureSummaryArgs{
 		OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42",
 		IncludeFailureExpanded: &include,
-		IncludeNeverRanJobs:    boolPtr(true),
+		IncludeNeverRanJobs:    new(true),
 	})
 	require.NoError(t, err)
 	require.False(t, callResult.IsError)
@@ -1318,7 +1327,7 @@ func TestGetBuildFailureSummaryFailedTestsStatuses(t *testing.T) {
 			runState: "finished",
 			finished: false,
 			tests: []buildkite.TestWithMetrics{
-				{Test: buildkite.Test{ID: "test-a", Name: "a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"}},
+				{ID: "test-a", Name: "a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"},
 			},
 			wantStatus: failedTestsStatusFound,
 			wantHint:   failedTestsHintIngestionPartial,
@@ -1440,7 +1449,7 @@ func TestLoadFailureJobTestsPropagatesUnauthorized(t *testing.T) {
 		deps := ToolDependencies{
 			BuildTestsClient: &MockBuildTestsClient{
 				ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
-					return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "test-a"}}}, &buildkite.Response{}, nil
+					return []buildkite.TestWithMetrics{{ID: "test-a"}}, &buildkite.Response{}, nil
 				},
 			},
 			TestExecutionsClient: &MockTestExecutionsClient{
@@ -1472,8 +1481,8 @@ func TestLoadFailureJobTestsBoundsRunsAndReportsWarnings(t *testing.T) {
 			ListFunc: func(_ context.Context, _, _ string, opt *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 				require.Equal(t, 2, opt.PerPage)
 				return []buildkite.TestWithMetrics{
-					{Test: buildkite.Test{ID: "test-a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"}},
-					{Test: buildkite.Test{ID: "test-b", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-2/tests/test-b"}},
+					{ID: "test-a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"},
+					{ID: "test-b", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-2/tests/test-b"},
 				}, &buildkite.Response{NextPage: 2}, nil
 			},
 		},
@@ -1532,10 +1541,10 @@ func TestLoadFailureJobTestsScansRunsHoldingTheMostFailedTests(t *testing.T) {
 		BuildTestsClient: &MockBuildTestsClient{
 			ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 				return []buildkite.TestWithMetrics{
-					{Test: buildkite.Test{ID: "s4-a", URL: testURL("suite-4", "s4-a")}},
-					{Test: buildkite.Test{ID: "s3-a", URL: testURL("suite-3", "s3-a")}},
-					{Test: buildkite.Test{ID: "s1-a", URL: testURL("suite-1", "s1-a")}},
-					{Test: buildkite.Test{ID: "s3-b", URL: testURL("suite-3", "s3-b")}},
+					{ID: "s4-a", URL: testURL("suite-4", "s4-a")},
+					{ID: "s3-a", URL: testURL("suite-3", "s3-a")},
+					{ID: "s1-a", URL: testURL("suite-1", "s1-a")},
+					{ID: "s3-b", URL: testURL("suite-3", "s3-b")},
 				}, &buildkite.Response{}, nil
 			},
 		},
@@ -1604,9 +1613,9 @@ func TestLoadFailureJobTestsBreaksSuiteTiesByReturnedEntries(t *testing.T) {
 		BuildTestsClient: &MockBuildTestsClient{
 			ListFunc: func(_ context.Context, _, _ string, opt *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 				if opt.Tags == "build.job_id:job-single,result:^failed" {
-					return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "single", URL: testURL("suite-1", "single")}}}, &buildkite.Response{}, nil
+					return []buildkite.TestWithMetrics{{ID: "single", URL: testURL("suite-1", "single")}}, &buildkite.Response{}, nil
 				}
-				return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "matrix", URL: testURL("suite-2", "matrix")}}}, &buildkite.Response{}, nil
+				return []buildkite.TestWithMetrics{{ID: "matrix", URL: testURL("suite-2", "matrix")}}, &buildkite.Response{}, nil
 			},
 		},
 		TestExecutionsClient: &MockTestExecutionsClient{
@@ -1663,7 +1672,7 @@ func TestLoadFailureJobTestsScansEveryRunOfAnAffectedSuite(t *testing.T) {
 		BuildTestsClient: &MockBuildTestsClient{
 			ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 				return []buildkite.TestWithMetrics{
-					{Test: buildkite.Test{ID: "test-a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"}},
+					{ID: "test-a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"},
 				}, &buildkite.Response{}, nil
 			},
 		},
@@ -1714,7 +1723,7 @@ func TestLoadFailureJobTestsFallsBackToBuildOrderForUnrankedTests(t *testing.T) 
 			BuildTestsClient: &MockBuildTestsClient{
 				ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 					return []buildkite.TestWithMetrics{
-						{Test: buildkite.Test{ID: "no-suite", URL: "https://api.buildkite.com/v2/analytics/organizations/org/tests/no-suite"}},
+						{ID: "no-suite", URL: "https://api.buildkite.com/v2/analytics/organizations/org/tests/no-suite"},
 					}, &buildkite.Response{}, nil
 				},
 			},
@@ -1771,7 +1780,7 @@ func TestLoadFailureJobTestsNotRetrievedRunIDIsOnlySetWhenUsable(t *testing.T) {
 	depsWithEmptyScan := ToolDependencies{
 		BuildTestsClient: &MockBuildTestsClient{
 			ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
-				return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "test-a", URL: testURL}}}, &buildkite.Response{}, nil
+				return []buildkite.TestWithMetrics{{ID: "test-a", URL: testURL}}, &buildkite.Response{}, nil
 			},
 		},
 		TestExecutionsClient: &MockTestExecutionsClient{
@@ -1877,7 +1886,7 @@ func TestLoadFailureJobTestsMarksNotRetrievedWithoutExecutionsClient(t *testing.
 		BuildTestsClient: &MockBuildTestsClient{
 			ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 				return []buildkite.TestWithMetrics{
-					{Test: buildkite.Test{ID: "test-a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"}},
+					{ID: "test-a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"},
 				}, &buildkite.Response{}, nil
 			},
 		},
@@ -1959,7 +1968,7 @@ func TestLoadFailureJobTestsJoinsDetailPerJob(t *testing.T) {
 	buildTestsClient := &MockBuildTestsClient{
 		ListFunc: func(_ context.Context, _, _ string, opt *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 			require.Contains(t, opt.Tags, "build.job_id:job-ruby-")
-			return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "test-a", Name: "a", URL: testURL}}}, &buildkite.Response{}, nil
+			return []buildkite.TestWithMetrics{{ID: "test-a", Name: "a", URL: testURL}}, &buildkite.Response{}, nil
 		},
 	}
 	load := func(t *testing.T, executions []buildkite.FailedExecution) []FailureSummaryJob {
@@ -2022,9 +2031,9 @@ func TestLoadFailureJobTestsBudgetExhaustedJobStaysFound(t *testing.T) {
 			ListFunc: func(_ context.Context, _, _ string, opt *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 				switch opt.Tags {
 				case "build.job_id:job-first,result:^failed":
-					return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "test-a", Name: "a"}}}, &buildkite.Response{}, nil
+					return []buildkite.TestWithMetrics{{ID: "test-a", Name: "a"}}, &buildkite.Response{}, nil
 				case "build.job_id:job-second,result:^failed":
-					return []buildkite.TestWithMetrics{{Test: buildkite.Test{ID: "test-b", Name: "b"}}}, &buildkite.Response{}, nil
+					return []buildkite.TestWithMetrics{{ID: "test-b", Name: "b"}}, &buildkite.Response{}, nil
 				default:
 					return nil, nil, fmt.Errorf("unexpected tags: %s", opt.Tags)
 				}
@@ -2093,7 +2102,7 @@ func TestGetBuildFailureSummaryLoweredContentLimitFlagsTruncatedFailedTest(t *te
 	buildTestsClient := &MockBuildTestsClient{
 		ListFunc: func(context.Context, string, string, *buildkite.BuildTestsListOptions) ([]buildkite.TestWithMetrics, *buildkite.Response, error) {
 			return []buildkite.TestWithMetrics{
-				{Test: buildkite.Test{ID: "test-a", Name: "a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"}},
+				{ID: "test-a", Name: "a", URL: "https://api.buildkite.com/v2/analytics/organizations/org/suites/suite-1/tests/test-a"},
 			}, &buildkite.Response{}, nil
 		},
 	}
@@ -2180,4 +2189,33 @@ func TestApplyFailureSummaryContentLimitsBoundsFailedTestContent(t *testing.T) {
 	require.LessOrEqual(t, len(limited.FailureReason), failureSummaryEntryContentByteLimit)
 	require.LessOrEqual(t, len(limited.Name), failureSummaryEntryContentByteLimit)
 	require.LessOrEqual(t, len(limited.FailureExpanded[0].Backtrace[0]), failureSummaryEntryContentByteLimit)
+}
+
+func TestStripANSI(t *testing.T) {
+	for _, tt := range []struct{ name, input, want string }{
+		{"plain text", "expected: <nil>\nactual: [31m]", "expected: <nil>\nactual: [31m]"},
+		{"colors", "\x1b[2mexpect(\x1b[22m\x1b[38;5;1mx\x1b[39m)", "expect(x)"},
+		{"hyperlink", "\x1b]8;;https://example.com\x1b\\spec.rb\x1b]8;;\x07:1", "spec.rb:1"},
+		{"charset", "\x1b(Bok", "ok"},
+		{"unterminated OSC", "got \"\x1b]0;title\"\nexpected: foo\nactual: bar", "got \"0;title\"\nexpected: foo\nactual: bar"},
+		{"unterminated DCS", "got \x1bPdata\nactual: bar", "got data\nactual: bar"},
+		{"unterminated OSC before a later terminator", "\x1b]0;a\nkept\n\x1b]0;b\x07c", "0;a\nkept\nc"},
+		{"trailing escape", "text\x1b", "text"},
+		{"multibyte text", "\x1bé", "é"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, stripANSI(tt.input))
+		})
+	}
+}
+
+func TestFailureSummaryAnnotationsStripANSI(t *testing.T) {
+	annotations, truncated := failureSummaryAnnotations([]buildkite.Annotation{{
+		Style: "error",
+		Body:  "```term\n\x1b[31mred\x1b[0m <nil>\n```",
+	}}, 1)
+	require.False(t, truncated)
+	require.Len(t, annotations, 1)
+	require.Equal(t, "```term\nred <nil>\n```", annotations[0].Body)
+	require.False(t, annotations[0].BodyTruncated)
 }

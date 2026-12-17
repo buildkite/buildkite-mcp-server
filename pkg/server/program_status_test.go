@@ -16,6 +16,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFailureSummaryAppResource(t *testing.T) {
+	const uri = "ui://buildkite/failure-summary/v1.html"
+	session := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithToolsets("investigations")))
+	tools, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var app any
+	for _, tool := range tools.Tools {
+		if tool.Name == "get_build_failure_summary" {
+			app = tool.Meta["ui"]
+		}
+	}
+	require.Equal(t, map[string]any{"resourceUri": uri}, app)
+	resource, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	require.NoError(t, err)
+	require.Len(t, resource.Contents, 1)
+	content := resource.Contents[0]
+	require.Equal(t, uri, content.URI)
+	require.Equal(t, "text/html;profile=mcp-app", content.MIMEType)
+	require.Contains(t, content.Text, "<!doctype html>")
+	require.Equal(t, map[string]any{"csp": map[string]any{}, "prefersBorder": true}, content.Meta["ui"])
+
+	limited := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithMinimumAccess(true)))
+	_, err = limited.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	require.Error(t, err)
+}
+
 func TestFailureSummaryProgramStatus(t *testing.T) {
 	const buildPath = "/v2/organizations/acme/pipelines/web/builds/19"
 	records := map[string]string{
@@ -34,6 +60,8 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 		wantCalls int32
 	}{
 		{name: "default all", apiStatus: http.StatusOK},
+		{name: "read only", options: []ToolsetOption{WithReadOnly(true)}, apiStatus: http.StatusOK},
+		{name: "summary only", options: []ToolsetOption{WithToolsets("investigations")}, apiStatus: http.StatusOK},
 		{name: "explicitly disabled", options: []ToolsetOption{WithToolsets("all", "program_status"), WithDisabledToolsets("program_status")}, apiStatus: http.StatusOK},
 		{name: "enabled but endpoint returns not found", options: []ToolsetOption{WithToolsets("all", "program_status")}, apiStatus: http.StatusNotFound, wantCalls: 4},
 		{name: "enabled with failure record", options: []ToolsetOption{WithToolsets("all", "program_status")}, apiStatus: http.StatusOK, wantCalls: 4},
@@ -59,7 +87,7 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 						t.Errorf("unexpected record lookup: %s", r.URL)
 					}
 					w.WriteHeader(tt.apiStatus)
-					jobID := strings.Split(strings.TrimPrefix(r.URL.Path, buildPath+"/jobs/"), "/")[0]
+					jobID, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, buildPath+"/jobs/"), "/")
 					if record, ok := records[jobID]; ok && tt.apiStatus == http.StatusOK {
 						_, _ = io.WriteString(w, record)
 					} else {
@@ -83,6 +111,17 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			require.Equal(t, tt.wantCalls, calls.Load())
+			require.Nil(t, result.StructuredContent)
+			want := map[string]any{"ask_to_fix": true}
+			tools, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			for _, tool := range tools.Tools {
+				switch tool.Name {
+				case "retry_job", "tail_logs", "get_job_error_tail":
+					want[tool.Name] = true
+				}
+			}
+			require.Equal(t, want, result.Meta["ui_capabilities"])
 			output := result.Content[0].(*mcp.TextContent).Text
 			if tt.wantCalls == 0 {
 				require.NotContains(t, session.InitializeResult().Instructions, "get_job_error_tail")

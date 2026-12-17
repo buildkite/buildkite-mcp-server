@@ -64,10 +64,6 @@ func (cfg *ToolsetConfig) enabledTools(registry *toolsets.ToolsetRegistry) []too
 	return tools
 }
 
-func (cfg *ToolsetConfig) jobErrorTailEnabled() bool {
-	return !cfg.MinimumAccess && toolsets.IsToolsetEnabled(withoutToolsets(cfg.EnabledToolsets, cfg.DisabledToolsets), toolsets.ToolsetProgramStatus)
-}
-
 // WithOnUnauthorized registers a callback that fires when the Buildkite API returns a
 // 401. Library consumers use this to invalidate stored tokens and trigger reauth.
 func WithOnUnauthorized(cb func()) ToolsetOption {
@@ -246,7 +242,6 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 		opt(cfg)
 	}
 
-	deps.FailureSummary.IncludeErrorRecords = cfg.jobErrorTailEnabled()
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "buildkite-mcp-server",
 		Version: version,
@@ -261,6 +256,9 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 
 	log.Info().Str("version", version).Msg("Starting Buildkite MCP server")
 
+	deps.FailureSummary.UICapabilities = registerTools(s, cfg)
+	deps.FailureSummary.IncludeErrorRecords = deps.FailureSummary.UICapabilities["get_job_error_tail"]
+
 	// Add middleware
 	s.AddReceivingMiddleware(
 		injectLoggerMiddleware(log.Logger),
@@ -268,9 +266,6 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 		buildkite.InjectDepsMiddleware(deps),
 		unauthorizedMiddleware(cfg.OnUnauthorized),
 	)
-
-	// Register tools
-	RegisterTools(s, cfg)
 
 	// Register prompts
 	if !cfg.MinimumAccess {
@@ -305,13 +300,22 @@ func injectLoggerMiddleware(logger zerolog.Logger) mcp.Middleware {
 
 // RegisterTools registers tools from enabled toolsets onto the server
 func RegisterTools(s *mcp.Server, cfg *ToolsetConfig) {
+	registerTools(s, cfg)
+}
+
+func registerTools(s *mcp.Server, cfg *ToolsetConfig) map[string]bool {
 	registry := toolsets.NewToolsetRegistry()
 	registry.RegisterToolsets(toolsets.CreateBuiltinToolsets())
 
 	enabledTools := cfg.enabledTools(registry)
 
+	capabilities := map[string]bool{"ask_to_fix": true}
 	for _, toolDef := range enabledTools {
 		toolDef.Register(s)
+		switch toolDef.Tool.Name {
+		case "retry_job", "tail_logs", "get_job_error_tail":
+			capabilities[toolDef.Tool.Name] = true
+		}
 	}
 
 	if len(cfg.DisabledToolsets) > 0 {
@@ -367,4 +371,5 @@ func RegisterTools(s *mcp.Server, cfg *ToolsetConfig) {
 		Int("tool_count", len(enabledTools)).
 		Strs("required_scopes", scopes).
 		Msg("Registered tools from toolsets")
+	return capabilities
 }
