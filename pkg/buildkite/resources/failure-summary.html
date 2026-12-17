@@ -138,13 +138,18 @@
   // match crosses another '<', so incomplete tags cost one scan.
   const tags = /<!--(?:[^<-]|-(?!->)|<(?!!--))*-->|<(?:![a-z]|\?)[^<>\n]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
   const blockNames = 'article|blockquote|dd|details|div|dl|dt|footer|h[1-6]|header|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
-  const cutTag = /<\/?([a-z][a-z0-9:-]*)(?:[\s\/][^<>]*)?…$/i;
+  const cutTag = /<(\/?)(?:([a-z][a-z0-9:-]*)([\s\/][^<>]*)?)?…$/i;
   const rowTag = /^(?:table|tbody|tfoot|thead|tr)$/i;
   const blockTag = new RegExp(`^(?:br|${blockNames})$`, 'i');
   const inlineNames = 'a|abbr|b|bdi|bdo|big|button|caption|center|cite|code|col|colgroup|del|dfn|em|figcaption|figure|font|i|iframe|img|input|ins|kbd|label|link|main|mark|meta|nav|path|picture|q|s|samp|script|small|source|span|strike|strong|style|sub|sup|svg|time|tt|u|var|video|wbr';
   const htmlTag = new RegExp(`^(?:br|${blockNames}|${inlineNames})$`, 'i');
+  const htmlTagNames = ['br', ...blockNames.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'), ...inlineNames.split('|')];
+  const htmlTagPrefix = name => {
+    const lower = name.toLowerCase();
+    return htmlTagNames.some(tag => tag.startsWith(lower));
+  };
   const htmlStart = new RegExp(`^ {0,3}</?(?:${blockNames})(?=[\\s/>]|$)`, 'i');
-  const listItem = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]/;
+  const listItem = /^(?:[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]|\0li\0)/;
   const fenceStart = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})/;
   const fenceEnd = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
   const entities = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
@@ -223,13 +228,19 @@
 
     text = text.slice(0, -1);
     // A shortened body can end inside a tag. Code is already set aside here.
-    if (shortened) text = text.replace(cutTag, (tag, name) => htmlTag.test(name) ? '…' : tag);
+    if (shortened) {
+      text = text.replace(cutTag, (tag, slash, name, rest, offset) => {
+        if (name) return (rest ? htmlTag.test(name) : htmlTagPrefix(name)) ? '…' : tag;
+        if (slash || offset === 0 || /(?:^|[\n>])[ \t]*$/.test(text.slice(Math.max(0, offset - 64), offset))) return '…';
+        return tag;
+      });
+    }
     text = text.replace(autolinks, '$1').replace(tags, (tag, name = '') => {
       if (name && !htmlTag.test(name)) return tag;
       name = name.toLowerCase();
       if (tag[1] !== '/') {
-        if (/^h[1-6]$/.test(name)) return '\x01### ';
-        if (name === 'li') return '\x01- ';
+        if (/^h[1-6]$/.test(name)) return '\x01\0h\0';
+        if (name === 'li') return '\x01\0li\0';
         if (name === 'summary') return '\x01\0summary\0';
       }
       if (name === 'summary') return '\0/summary\0\x01';
@@ -286,7 +297,8 @@
     }
 
     function preformatted(parent, block) {
-      add(parent, 'pre', block.replace(/\0\/?(?:pre|code)\0/g, '').replace(/\0(\d+)\0/g, (_, index) => code[index]));
+      const value = block.replace(/\0\/?(?:pre|code)\0/g, '').replace(/\0(\d+)\0/g, (_, index) => code[index]);
+      if (value.trim()) add(parent, 'pre', value);
     }
 
     function tableCell(row, cell) {
@@ -323,12 +335,12 @@
       // Group adjacent severity counts, leaving all other label/value pairs alone.
       const counts = [];
       let next = i;
-      while (/^(Critical|High|Medium|Low|Informational)$/.test(rows[next]) && /^(?:### )?\d+$/.test(rows[next + 1])) {
-        const label = rows[next++], count = rows[next++].replace(/^### /, '');
+      while (/^(Critical|High|Medium|Low|Informational)$/.test(rows[next]) && /^(?:### |\0h\0)?\d+$/.test(rows[next + 1])) {
+        const label = rows[next++], count = rows[next++].replace(/^(?:### |\0h\0)/, '');
         const ignored = /^\+\s*\d+ ignored$/.test(rows[next]) ? rows[next++] : '';
         counts.push({label, count, ignored});
       }
-      const heading = /^ {0,3}#{1,6}\s+/.exec(line);
+      const heading = /^(?: {0,3}#{1,6}\s+|\0h\0)/.exec(line);
       const item = listItem.exec(line);
       const cells = line.startsWith('\0td\0') || line.startsWith('\0th\0');
       if (!cells) table = null;
@@ -353,7 +365,8 @@
         while (!block.includes('\0/pre\0') && i + 1 < rows.length) block += '\n' + rows[++i];
         preformatted(parent, block);
       } else if (heading) {
-        inline(add(parent, 'h3'), line.slice(heading[0].length));
+        const text = line.slice(heading[0].length);
+        if (text.trim()) inline(add(parent, 'h3'), text);
       } else if (item) {
         const ordered = /\d/.test(item[0]);
         const items = [line];
@@ -364,7 +377,11 @@
         } else {
           const list = add(parent, ordered ? 'ol' : 'ul');
           if (ordered) list.start = parseInt(item[0], 10);
-          for (const entry of items) inline(add(list, 'li'), entry.replace(listItem, ''));
+          for (const entry of items) {
+            const text = entry.replace(listItem, '');
+            if (text.trim()) inline(add(list, 'li'), text);
+          }
+          if (!list.children.length) list.remove();
         }
       } else if (cells) {
         table ??= add(add(parent, 'div', '', 'table'), 'table');
@@ -391,8 +408,47 @@
       }
       paragraph = null;
     }
+    const hasContent = node => Boolean(node.textContent.replace(/[…\s]/g, ''));
+    function pruneTrailing(container, isRoot = false) {
+      while (container.lastElementChild) {
+        const node = container.lastElementChild;
+        const tag = node.tagName;
+        if (tag === 'DETAILS') {
+          pruneTrailing(node);
+          const summary = [...node.children].find(child => child.tagName === 'SUMMARY');
+          const bodyHasContent = [...node.children].some(child => child !== summary && hasContent(child));
+          if (bodyHasContent) break;
+          if (isRoot && container.children.length === 1 && summary && hasContent(summary)) {
+            const p = add(container, 'p');
+            p.append(...summary.children);
+            node.remove();
+            break;
+          }
+          node.remove();
+        } else if (tag === 'DIV' && node.className === 'table') {
+          const table = node.children[0];
+          if (table) pruneTrailing(table);
+          const rows = table ? [...table.children] : [];
+          const hasData = rows.some(row => [...row.children].some(cell => cell.tagName === 'TD'));
+          if (rows.length && hasData) break;
+          node.remove();
+        } else if (tag === 'TR') {
+          if (node.lastElementChild) pruneTrailing(node.lastElementChild);
+          if (hasContent(node)) break;
+          node.remove();
+        } else if (tag === 'UL' || tag === 'OL') {
+          pruneTrailing(node);
+          if (node.children.length) break;
+          node.remove();
+        } else if ((tag === 'LI' || tag === 'PRE' || tag === 'H3') && !hasContent(node)) {
+          node.remove();
+        } else break;
+      }
+    }
+    if (note.body_truncated) pruneTrailing(body, true);
+    const hasDetails = node => node.tagName === 'DETAILS' || [...node.children].some(hasDetails);
     const fullHeight = body.clientHeight;
-    if (!text.includes('\0details\0') && fullHeight > 224) {
+    if (!hasDetails(body) && fullHeight > 224) {
       body.className = 'preview';
       if (fullHeight > body.clientHeight + 1) {
         const label = body.firstElementChild.tagName === 'PRE' ? 'Show code' : 'Show more';

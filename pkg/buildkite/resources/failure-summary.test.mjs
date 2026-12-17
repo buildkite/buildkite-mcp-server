@@ -11,21 +11,38 @@ const decoded = {'&lt;':'<', '&gt;':'>', '&amp;':'&', '&quot;':'"', '&#39;':"'"}
 
 class FakeNode {
   children = [];
+  parent = null;
   text = '';
   dataset = {};
   attributes = {};
   style = {setProperty() {}, removeProperty() {}};
   constructor(tag) { this.tag = tag; }
+  get tagName() { return this.tag.toUpperCase(); }
+  get lastElementChild() { return this.children.at(-1) ?? null; }
   get textContent() {
     const separator = this.tag === 'tr' ? '\t' : ['p','li','h3','summary','td','th'].includes(this.tag) ? '' : '\n';
     return this.text + this.children.map(child => child.textContent).join(separator);
   }
-  set textContent(value) { this.text = String(value); this.children = []; }
+  set textContent(value) { this.children.forEach(child => { child.parent = null; }); this.text = String(value); this.children = []; }
   // The page uses innerHTML only to decode one entity in a textarea.
   set innerHTML(entity) { this.value = decoded[entity] ?? entity; }
-  append(node) { this.children.push(node); }
-  prepend(node) { this.children = [node, ...this.children.filter(child => child !== node)]; }
-  remove() {}
+  append(...nodes) {
+    for (const node of nodes) {
+      node.remove();
+      node.parent = this;
+      this.children.push(node);
+    }
+  }
+  prepend(node) {
+    node.remove();
+    node.parent = this;
+    this.children = [node, ...this.children];
+  }
+  remove() {
+    if (!this.parent) return;
+    this.parent.children = this.parent.children.filter(child => child !== this);
+    this.parent = null;
+  }
   replaceChildren() { this.textContent = ''; }
   setAttribute(name, value) { this.attributes[name] = value; }
   find(tag, text) {
@@ -121,8 +138,9 @@ test('annotation text', async t => {
 });
 
 test('repeated malformed text stays fast', {timeout: 20_000}, () => {
-  for (const text of ['<a', '<a b="', '<!--', '<!-- a --', '`', '`` ` ', '``` ', '<a@', '<td>', '<td>\n ', '<tr><td>a', '&', '\r', ' ', '> ', '\x1b]', '\x1bP', '\x9d']) {
+  for (const text of ['<a', '<a b="', '<', '</', '<!--', '<!-- a --', '`', '`` ` ', '``` ', '<a@', '<td>', '<td>\n ', '<tr><td>a', '&', '\r', ' ', '> ', '\x1b]', '\x1bP', '\x9d']) {
     annotationSource(text.repeat(50_000));
+    annotationSource(text.repeat(50_000) + '…', true);
   }
 });
 
@@ -260,13 +278,99 @@ test('a shortened annotation loses only an incomplete HTML tag', async t => {
     'with an HTML tag in a fenced code block': ['```\n<a hre…', '<a hre…'],
     'in an unclosed code span': ['got `#<User id: 1…', 'got `#<User id: 1…'],
     'in plain text': ['got #<User id: 1…', 'got #<User id: 1…'],
+    'in a non-HTML tag name': ['got #<User…', 'got #<User…'],
+    'in a plain less-than sign': ['1 <…', '1 <…'],
     'in an HTML tag': ['<p>failed</p> see <a href="https://example.com/re…', 'failed\n see …'],
+    'in a partial HTML tag name': ['<p>failed</p> see <summ…', 'failed\n see …'],
     'in a closing HTML tag': ['<b>failed</b…', 'failed…'],
+    'in a partial closing HTML tag name': ['<details><summary>A</summary><p>failed</det…', 'A\nfailed…'],
+    'right after a closing tag slash': ['<b>failed</…', 'failed…'],
+    'right after an opening tag angle bracket': ['<p>failed</p>\n<…', 'failed\n…'],
     'after complete text': ['1 < 2 failed…', '1 < 2 failed…'],
   };
   for (const [name, [input, want]] of Object.entries(cases)) {
     await t.test(name, () => assert.equal(annotationText(input, true), want));
   }
+});
+
+test('a shortened annotation drops trailing empty shells', async t => {
+  const renderAnnotation = async (body, body_truncated = true) => {
+    const build = {number: 7, state: 'failed', web_url: 'https://example.com/build'};
+    const {main} = await open(toolResult(summary([], {build, annotations: [{style: 'error', context: 'lint', body, body_truncated}]})), {host: {openLinks: {}}});
+    return main;
+  };
+
+  await t.test('removes an empty disclosure cut inside summary', async () => {
+    const main = await renderAnnotation('<details><summary>Step 1</summary><p>Failed</p></details>\n<details>\n<summ…');
+    assert.ok(main.find('details', 'Step 1\nFailed'));
+    assert.equal(main.find('details', '…'), undefined);
+    assert.ok(!main.textContent.includes('<summ'));
+  });
+
+  await t.test('removes a nested empty disclosure while keeping its parent', async () => {
+    const main = await renderAnnotation('<details><summary>Report</summary><p>First failure</p><details><summ…');
+    const report = main.find('details', 'Report\nFirst failure');
+    assert.ok(report);
+    assert.equal(report.find('details', '…'), undefined);
+  });
+
+  await t.test('removes a trailing disclosure whose body was cut off', async () => {
+    const main = await renderAnnotation('<p>Summary</p><details><summary>Next failure</summary><pre><cod…');
+    assert.ok(main.find('p', 'Summary'));
+    assert.equal(main.find('details', 'Next failure'), undefined);
+  });
+
+  await t.test('keeps the summary text when a sole disclosure loses its body', async () => {
+    const main = await renderAnnotation('<details><summary>50 errors in <code>app/</code></summary><pre…');
+    assert.equal(main.find('details', '50 errors in app/'), undefined);
+    assert.ok(main.find('p', '50 errors in app/').find('code', 'app/'));
+  });
+
+  await t.test('removes an empty code block from HTML pre or a cut fence', async () => {
+    for (const body of ['<p>Error</p>\n<pre><cod…', '<p>Error</p>\n```ruby…', '<p>Error</p>\n```ruby\n…']) {
+      const main = await renderAnnotation(body);
+      assert.ok(main.find('p', 'Error'));
+      assert.equal(main.find('pre', '…'), undefined);
+      assert.equal(main.find('pre', ''), undefined);
+    }
+  });
+
+  await t.test('removes an empty trailing heading or list item', async () => {
+    const heading = await renderAnnotation('<p>Done</p><h2><a hre…');
+    assert.ok(heading.find('p', 'Done'));
+    assert.equal(heading.find('h3', '…'), undefined);
+
+    const emptyTags = await renderAnnotation('<h2></h2><ul><li></li><li>Real</li></ul>', false);
+    assert.equal(emptyTags.find('p', '###'), undefined);
+    assert.equal(emptyTags.find('p', '-'), undefined);
+    assert.ok(emptyTags.find('ul', 'Real'));
+
+    const partialList = await renderAnnotation('<ul><li>First</li><li><a hre…');
+    assert.ok(partialList.find('ul', 'First'));
+    assert.equal(partialList.find('li', '…'), undefined);
+
+    const emptyList = await renderAnnotation('<p>Intro</p><ul><li>…');
+    assert.ok(emptyList.find('p', 'Intro'));
+    assert.equal(emptyList.find('ul', '…'), undefined);
+  });
+
+  await t.test('removes empty trailing table rows and header-only tables', async () => {
+    const emptyRow = await renderAnnotation('<table><tr><th>File</th></tr><tr><td>a.rb</td></tr><tr><td><details><summ…');
+    assert.ok(emptyRow.find('table', 'File\na.rb'));
+
+    const partialCell = await renderAnnotation('<table><tr><td>a.rb</td><td><details><summ…');
+    const row = partialCell.find('tr', 'a.rb\t');
+    assert.ok(row);
+    assert.equal(row.find('details', '…'), undefined);
+
+    const headerOnlyHTML = await renderAnnotation('<p>Report</p><table><thead><tr><th>File</th></tr></thead><tbody><tr><td><a hre…');
+    assert.ok(headerOnlyHTML.find('p', 'Report'));
+    assert.equal(headerOnlyHTML.find('table', 'File'), undefined);
+
+    const headerOnlyMD = await renderAnnotation('Report\n\n| File | Error |\n| --- | --- |\n| …');
+    assert.ok(headerOnlyMD.find('p', 'Report\n'));
+    assert.ok(!headerOnlyMD.textContent.includes('File'));
+  });
 });
 
 test('retry needs confirmation', async () => {
