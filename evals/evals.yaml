@@ -18,8 +18,8 @@
 #                 is unset; both prepend prompts/system.md to the prompt rather
 #                 than sending a system prompt (no equivalent channel).
 #                 cursor metrics are partial (no token usage in its
-#                 stream-json: tokens/cost null); cursor-cloud reports real
-#                 token totals (Cloud Agents /usage) but null cost and null
+#                 stream-json: tokens null); cursor-cloud reports real
+#                 token totals (Cloud Agents /usage) but null
 #                 message counts (its transcript is an SSE delta stream).
 #                 cursor-cloud runs in Cursor's cloud VM, so it needs no local
 #                 permission posture — but DOES need the Cursor GitHub
@@ -211,7 +211,7 @@ matrix:
   # on the eval repo; skipped loudly while the key is unset. The MCP server is
   # built inside the VM from the commit under review (mcp_cursor_cloud.json),
   # preserving mcp_version: source. Metrics include real token totals (unlike
-  # the cursor CLI) but null cost/message counts.
+  # the cursor CLI) but null message counts.
   #- id: red-to-green-complete-cursor-cloud
   #  agent: cursor-cloud
   #  model: composer-2.5
