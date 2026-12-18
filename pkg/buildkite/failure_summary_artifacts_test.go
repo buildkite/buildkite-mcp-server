@@ -18,7 +18,7 @@ import (
 
 // failureSummaryArtifactsTestDeps returns a build whose problem jobs cover
 // every artifact eligibility case: job-failed, job-timed-out and job-canceled
-// ran; job-expired never reached an agent; job-broken never ran.
+// ran; job-expired never reached an agent; job-waiting never ran.
 func failureSummaryArtifactsTestDeps(artifactsClient ArtifactsClient) ToolDependencies {
 	return ToolDependencies{
 		BuildsClient: &MockBuildsClient{
@@ -37,8 +37,8 @@ func failureSummaryArtifactsTestDeps(artifactsClient ArtifactsClient) ToolDepend
 					}}, &buildkite.Response{}, nil
 				case "canceled":
 					return buildkite.JobsList{Items: []buildkite.Job{{ID: "job-canceled", State: "canceled"}}}, &buildkite.Response{}, nil
-				case "broken":
-					return buildkite.JobsList{Items: []buildkite.Job{{ID: "job-broken", State: "broken"}}}, &buildkite.Response{}, nil
+				case "waiting_failed":
+					return buildkite.JobsList{Items: []buildkite.Job{{ID: "job-waiting", State: "waiting_failed"}}}, &buildkite.Response{}, nil
 				default:
 					return buildkite.JobsList{}, &buildkite.Response{}, nil
 				}
@@ -160,7 +160,7 @@ func TestGetBuildFailureSummaryListsArtifactsOfJobsThatRan(t *testing.T) {
 	require.Equal(t, []string{"job-timed-out-artifact-0"}, artifactIDs(summaryJob(t, summary, "job-timed-out").Artifacts))
 	require.Equal(t, []string{"job-canceled-artifact-0"}, artifactIDs(summaryJob(t, summary, "job-canceled").Artifacts))
 	require.Empty(t, summaryJob(t, summary, "job-expired").Artifacts)
-	require.Empty(t, summaryJob(t, summary, "job-broken").Artifacts)
+	require.Empty(t, summaryJob(t, summary, "job-waiting").Artifacts)
 	require.False(t, anyArtifactsTruncated(summary))
 	require.Equal(t, FailureSummaryArtifact{
 		ID:       "job-failed-artifact-0",

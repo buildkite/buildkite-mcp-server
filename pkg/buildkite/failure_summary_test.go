@@ -79,12 +79,6 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 				require.Equal(t, []string{"waiting_failed", "blocked_failed", "unblocked_failed"}, options.State)
 				require.Equal(t, defaultFailureSummaryJobs-1, options.PerPage)
 				return buildkite.JobsList{}, &buildkite.Response{}, nil
-			case "broken":
-				require.Equal(t, []string{"broken"}, options.State)
-				require.Equal(t, defaultFailureSummaryJobs-1, options.PerPage)
-				return buildkite.JobsList{Items: []buildkite.Job{
-					{ID: "job-broken", Name: "deploy", State: "broken"},
-				}}, &buildkite.Response{}, nil
 			default:
 				return buildkite.JobsList{}, nil, fmt.Errorf("unexpected job states: %v", options.State)
 			}
@@ -161,7 +155,7 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 	require.Equal(t, 5, summary.Build.JobStateCounts.Total)
 	require.Equal(t, map[string]int{"passed": 2, "failed": 1, "running": 1, "broken": 1}, summary.Build.JobStateCounts.States)
 	require.Contains(t, text, `"truncated": false`)
-	require.Len(t, summary.Jobs, 3)
+	require.Len(t, summary.Jobs, 2)
 	require.False(t, summary.JobsTruncated)
 
 	require.Equal(t, "job-failed", summary.Jobs[0].ID)
@@ -173,10 +167,6 @@ func TestGetBuildFailureSummaryAggregatesDiagnostics(t *testing.T) {
 	require.Equal(t, "job-promised", summary.Jobs[1].ID)
 	require.Equal(t, 1, *summary.Jobs[1].PromisedExitStatus)
 	require.Len(t, summary.Jobs[1].LogTail, 2)
-
-	require.Equal(t, "job-broken", summary.Jobs[2].ID)
-	require.Empty(t, summary.Jobs[2].LogTail)
-	require.Empty(t, summary.Jobs[2].LogError)
 
 	require.Len(t, summary.Annotations, 2)
 	require.False(t, summary.AnnotationsTruncated)
@@ -240,13 +230,8 @@ func TestGetBuildFailureSummaryPrioritizesFailuresAndCanceledJobsBeforeDownstrea
 			case "waiting_failed":
 				require.Equal(t, []string{"waiting_failed", "blocked_failed", "unblocked_failed"}, options.State)
 				require.Equal(t, 1, options.PerPage)
-				return buildkite.JobsList{}, &buildkite.Response{}, nil
-			case "broken":
-				require.Equal(t, []string{"broken"}, options.State)
-				require.Equal(t, 1, options.PerPage)
 				return buildkite.JobsList{Items: []buildkite.Job{
-					{ID: "broken-1", State: "broken"},
-					{ID: "broken-2", State: "broken"},
+					{ID: "waiting", State: "waiting_failed"},
 				}}, &buildkite.Response{}, nil
 			default:
 				return buildkite.JobsList{}, nil, fmt.Errorf("unexpected job states: %v", options.State)
@@ -418,7 +403,7 @@ func TestGetBuildFailureSummaryIncludesTimedOutJobAndLog(t *testing.T) {
 			case "failed":
 				require.Equal(t, []string{"failed", "timed_out", "expired"}, options.State)
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: "timed-out", State: "timed_out"}}}, &buildkite.Response{}, nil
-			case "canceled", "waiting_failed", "broken":
+			case "canceled", "waiting_failed":
 				return buildkite.JobsList{}, &buildkite.Response{}, nil
 			default:
 				return buildkite.JobsList{}, nil, fmt.Errorf("unexpected job states: %v", options.State)
@@ -469,9 +454,6 @@ func TestGetBuildFailureSummaryIncludesExpiredAndDownstreamFailedJobsWithoutLogs
 			case "waiting_failed":
 				require.Equal(t, []string{"waiting_failed", "blocked_failed", "unblocked_failed"}, options.State)
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: "waiting", State: "waiting_failed"}}}, &buildkite.Response{}, nil
-			case "broken":
-				require.Equal(t, []string{"broken"}, options.State)
-				return buildkite.JobsList{}, &buildkite.Response{}, nil
 			default:
 				return buildkite.JobsList{}, nil, fmt.Errorf("unexpected job states: %v", options.State)
 			}
@@ -521,7 +503,7 @@ func TestFailureSummaryJobClassification(t *testing.T) {
 		{name: "expired", job: buildkite.Job{State: "expired"}, primary: true},
 		{name: "canceled", job: buildkite.Job{State: "canceled"}, canceled: true, readLog: true},
 		{name: "promised failure", job: buildkite.Job{State: "running", PromisedExitStatus: &promisedExitStatus}, primary: true, readLog: true},
-		{name: "broken", job: buildkite.Job{State: "broken"}, downstream: true},
+		{name: "broken", job: buildkite.Job{State: "broken"}},
 		{name: "waiting failed", job: buildkite.Job{State: "waiting_failed"}, downstream: true},
 		{name: "blocked failed", job: buildkite.Job{State: "blocked_failed"}, downstream: true},
 		{name: "unblocked failed", job: buildkite.Job{State: "unblocked_failed"}, downstream: true},
@@ -532,7 +514,7 @@ func TestFailureSummaryJobClassification(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			require.Equal(t, test.primary, isPrimaryFailureSummaryJob(test.job))
 			require.Equal(t, test.canceled, isCanceledFailureSummaryJob(test.job))
-			require.Equal(t, test.downstream, isDownstreamFailureSummaryJob(test.job))
+			require.Equal(t, test.downstream, isDependencyFailedFailureSummaryJob(test.job))
 			require.Equal(t, test.readLog, shouldReadFailureLog(test.job))
 		})
 	}
@@ -1082,9 +1064,9 @@ func failureSummaryTestJobsClient(anchorJobID string) *MockJobsClient {
 				return buildkite.JobsList{Items: []buildkite.Job{
 					{ID: anchorJobID, Name: "rspec", State: "failed"},
 				}}, &buildkite.Response{}, nil
-			case "broken":
+			case "waiting_failed":
 				return buildkite.JobsList{Items: []buildkite.Job{
-					{ID: "job-broken", Name: "deploy", State: "broken"},
+					{ID: "job-waiting", Name: "deploy", State: "waiting_failed"},
 				}}, &buildkite.Response{}, nil
 			default:
 				return buildkite.JobsList{}, &buildkite.Response{}, nil
@@ -1206,9 +1188,9 @@ func TestGetBuildFailureSummaryIncludesJobAnchoredFailedTests(t *testing.T) {
 	require.Equal(t, map[string]int{"failed": 2, "passed": 0}, anchor.FailedTests[0].ExecutionsCountByResult, "the first run and its retry both failed")
 	require.Equal(t, 1, strings.Count(text, `"labels"`), "an unlabeled test omits labels")
 
-	broken := summary.Jobs[1]
-	require.Equal(t, "job-broken", broken.ID)
-	require.Empty(t, broken.FailedTestsStatus, "non-anchor jobs carry no test fields")
+	waiting := summary.Jobs[1]
+	require.Equal(t, "job-waiting", waiting.ID)
+	require.Empty(t, waiting.FailedTestsStatus, "non-anchor jobs carry no test fields")
 
 	require.NotContains(t, text, "test-rescued")
 	require.NotContains(t, text, `"executions_count"`)
