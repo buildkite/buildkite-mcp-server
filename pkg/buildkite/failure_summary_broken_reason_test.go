@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetBuildFailureSummaryIncludesJobFailureReasons(t *testing.T) {
+func TestGetBuildFailureSummaryIncludesTriggerFailureReason(t *testing.T) {
 	buildsClient := &MockBuildsClient{
 		GetFunc: func(context.Context, string, string, string, *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 			return buildkite.Build{Number: 1, State: "failed"}, &buildkite.Response{}, nil
@@ -45,12 +45,11 @@ func TestGetBuildFailureSummaryIncludesJobFailureReasons(t *testing.T) {
 	text := getTextResult(t, callResult).Text
 	var summary BuildFailureSummary
 	require.NoError(t, json.Unmarshal([]byte(text), &summary))
-	require.Len(t, summary.Jobs, 3)
-	require.Equal(t, []string{"tests", "trigger", "deploy"}, []string{summary.Jobs[0].ID, summary.Jobs[1].ID, summary.Jobs[2].ID})
+	require.Len(t, summary.Jobs, 2)
+	require.Equal(t, []string{"tests", "trigger"}, []string{summary.Jobs[0].ID, summary.Jobs[1].ID})
 	require.Empty(t, summary.Jobs[0].BrokenReason)
 	require.Empty(t, summary.Jobs[0].TriggerFailedReason)
 	require.Equal(t, `Pipeline "deploy" does not exist`, summary.Jobs[1].TriggerFailedReason)
 	requireJSONPathEqual(t, text, `Pipeline "deploy" does not exist`, "jobs", 1, "trigger_failed_reason")
-	require.Equal(t, "branch_mismatch", summary.Jobs[2].BrokenReason)
-	require.Contains(t, text, `"broken_reason": "branch_mismatch"`)
+	require.NotContains(t, text, `"broken_reason": "branch_mismatch"`)
 }

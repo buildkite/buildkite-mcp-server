@@ -533,11 +533,12 @@
     link(row, 'Open build', build.web_url);
     add(main, 'p', [build.branch, build.commit?.slice(0,8), build.message?.split(/[\r\n]/)[0]].filter(Boolean).join('  ·  '));
     const counts = build.job_state_counts;
-    const states = Object.entries(counts?.states ?? {}).filter(([,n]) => n > 0);
+    const states = Object.entries(counts?.states ?? {}).filter(([state,n]) => state !== 'broken' && n > 0);
     if (!states.length) return;
     const bar = add(main, 'div', '', 'bar');
     const legend = add(main, 'div', '', 'row legend');
-    add(legend, 'strong', `${counts.total} jobs`);
+    const total = states.reduce((sum, [,count]) => sum + count, 0);
+    add(legend, 'strong', `${total} ${total === 1 ? 'job' : 'jobs'}`);
     for (const [state, count] of states) {
       add(bar, 'span', '', tone(state)).style.flexGrow = count;
       const label = add(legend, 'span', `${count} ${state.replaceAll('_',' ')}`);
@@ -723,8 +724,9 @@
     for (const warning of data.warnings ?? []) add(main, 'p', warning, 'notice');
     const soft = [], skipped = [], blocking = [];
     for (const job of data.jobs ?? []) {
+      if (job.state === 'broken') continue;
       if (job.soft_failed) soft.push(job);
-      else if (['broken','waiting_failed','blocked_failed','unblocked_failed'].includes(job.state)) skipped.push(job);
+      else if (['waiting_failed','blocked_failed','unblocked_failed'].includes(job.state)) skipped.push(job);
       else blocking.push(job);
     }
     if (blocking.length) add(main, 'h2', `Problem jobs (${blocking.length})`);
@@ -737,7 +739,7 @@
       const list = add(group, 'div', '', 'group');
       for (const job of jobs) {
         if (jobs === soft) jobCard(list, job, caps, false);
-        else add(list, 'p', `${job.name || job.id} · ${job.broken_reason || job.state.replaceAll('_',' ')}`);
+        else add(list, 'p', `${job.name || job.id} · ${job.state.replaceAll('_',' ')}`);
       }
     }
     if (data.annotations?.length) add(main, 'h2', `Annotations (${data.annotations.length})`);

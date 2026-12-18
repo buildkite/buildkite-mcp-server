@@ -256,6 +256,18 @@ test('jobs are grouped by effect', async () => {
   }
 });
 
+test('configuration skips do not count toward the job bar or never-ran group', async () => {
+  const build = {number: 7, state: 'failed', job_state_counts: {total: 12, states: {failed: 1, waiting_failed: 1, broken: 10}}};
+  const {main} = await open(toolResult(summary([
+    {id: 'a', name: 'tests', state: 'failed'},
+    {id: 'b', name: 'publish', state: 'waiting_failed'},
+    {id: 'c', name: 'deploy', state: 'broken', broken_reason: 'branch_mismatch'},
+  ], {build})));
+  assert.ok(main.find('strong', '2 jobs'));
+  assert.ok(main.find('summary', 'Never ran (1)'));
+  assert.doesNotMatch(main.textContent, /broken|deploy|branch_mismatch/);
+});
+
 test('a shortened annotation keeps its text and shows a note', async () => {
   const note = 'This annotation is shortened. Open the build to see all of it.';
   const build = {number: 7, state: 'failed', web_url: 'https://example.com/build'};
