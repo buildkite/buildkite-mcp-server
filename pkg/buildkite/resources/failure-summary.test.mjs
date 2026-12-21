@@ -245,6 +245,22 @@ test('job cards explain the failure', async () => {
   }
 });
 
+test('step labels show local emoji and keep unknown shortcodes', async () => {
+  const {main} = await open(toolResult(summary([
+    {name: ':pipeline::merged-pr: Deploy :memo: :my-tool:', state: 'failed', log_error: ':memo: error'},
+    {name: ':github: Check', state: 'failed', soft_failed: true},
+    {name: ':rocket: Publish :constructor:', state: 'waiting_failed'},
+  ])));
+  const images = main.children.flatMap(function collect(node) {
+    return node.tag === 'img' ? [node] : node.children.flatMap(collect);
+  });
+  assert.deepEqual(images.map(image => image.alt), [':pipeline:', ':merged-pr:', ':github:']);
+  for (const image of images) assert.match(image.src, /^data:image\//);
+  assert.ok(main.textContent.includes('Deploy 📝 :my-tool:'));
+  assert.ok(main.textContent.includes('🚀 Publish :constructor: · waiting failed'));
+  assert.ok(main.textContent.includes(':memo: error'));
+});
+
 test('jobs are grouped by effect', async () => {
   const {main} = await open(toolResult(summary([
     {id: 'a', name: 'blocking', state: 'failed'},
