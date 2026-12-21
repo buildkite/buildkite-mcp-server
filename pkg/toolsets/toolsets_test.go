@@ -1405,12 +1405,12 @@ var stringArgumentsOutsideRequestPaths = []string{
 	"period", "policy", "query", "repository", "repository_url",
 	"retry_agent_affinity", "scope", "scope_name", "sort", "sort_by", "state",
 	"step_key", "style", "tags", "time_period", "to", "value", "version",
-	"visibility", "yaml",
+	"view", "visibility", "yaml",
 	// list_organization_usage puts resource in the request path, but its schema
 	// limits it to a fixed set of values.
 	"resource",
 	// load_skill reads a guide bundled with the server and calls no API.
-	"skill_name",
+	"skill_name", "file",
 	// get_job_error_tail parses url and checks the identifiers it finds.
 	"url",
 }

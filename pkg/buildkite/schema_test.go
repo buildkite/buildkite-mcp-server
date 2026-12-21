@@ -493,7 +493,7 @@ func TestGetJobDiagnosticsArgsSchema(t *testing.T) {
 	require.Equal(t, []string{"job_id", "org_slug"}, sortedToolRequired(t, s))
 	require.Contains(t, s.Properties["job_id"].Description, "UUID")
 	require.Equal(t, "string", s.Properties["include"].Type)
-	for _, value := range []string{"auto", "dependencies", "events", "insights", "guidance"} {
+	for _, value := range []string{"auto", "dependencies", "errors", "events", "insights", "guidance"} {
 		require.Contains(t, s.Properties["include"].Description, value)
 	}
 	require.Len(t, s.Properties, 4, "only org, job UUID, includes and optional telemetry")
@@ -624,8 +624,9 @@ func TestListSkillsArgsSchema(t *testing.T) {
 }
 
 func TestLoadSkillArgsSchema(t *testing.T) {
-	req := sortedRequired[LoadSkillArgs](t)
-	require.Equal(t, []string{"skill_name"}, req)
+	s := schemaFor[LoadSkillArgs](t)
+	require.Equal(t, []string{"skill_name"}, sortedToolRequired(t, s))
+	require.Contains(t, s.Properties, "file")
 }
 
 func TestTestPoolArgsSchema(t *testing.T) {

@@ -5,7 +5,8 @@ go 1.27.3
 require (
 	github.com/alecthomas/kong v1.16.1
 	github.com/apache/arrow-go/v18 v18.6.0
-	github.com/buildkite/go-buildkite/v5 v5.38.1-0.20261214012256-bdc1d7ec8006
+	github.com/buildkite/go-buildkite/v5 v5.43.0
+	github.com/buildkite/skills v0.1.3
 	github.com/google/jsonschema-go v0.4.3
 	github.com/mattn/go-isatty v0.0.24
 	github.com/microcosm-cc/bluemonday v1.0.27
@@ -68,7 +69,7 @@ require (
 	github.com/googleapis/gax-go/v2 v2.23.0 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
-	github.com/klauspost/compress v1.19.0 // indirect
+	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.3.0 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect

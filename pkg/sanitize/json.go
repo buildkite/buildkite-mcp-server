@@ -26,6 +26,15 @@ func SanitizeJSONString(s string) string {
 	return Sanitize(s)
 }
 
+// SanitizePlainTextJSONString is SanitizeJSONString for plain text: it returns
+// the value SanitizePlainTextJSONBytes gives a JSON string encoded from s.
+func SanitizePlainTextJSONString(s string) string {
+	if !utf8.ValidString(s) {
+		s = string([]rune(s))
+	}
+	return SanitizePlainText(s)
+}
+
 // SanitizePlainTextJSONBytes applies non-HTML safety filters to every JSON string value.
 func SanitizePlainTextJSONBytes(data []byte) ([]byte, error) {
 	return sanitizeJSONBytes(data, SanitizePlainText, nil)

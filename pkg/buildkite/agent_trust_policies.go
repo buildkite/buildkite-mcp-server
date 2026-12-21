@@ -79,15 +79,14 @@ func GetAgentTrustPolicy() (mcp.Tool, mcp.ToolHandlerFor[GetAgentTrustPolicyArgs
 
 type AgentTrustPolicyFields struct {
 	ToolInput
-	OrgSlug             string         `json:"org_slug"`
-	ClusterID           string         `json:"cluster_id"`
-	OIDCClaims          map[string]any `json:"oidc_claims,omitempty" jsonschema:"Exact claim matches; {} clears matches"`
-	OIDCClaimConditions *string        `json:"oidc_claim_conditions,omitempty" jsonschema:"Claim expression; null clears it"`
-	Permissions         []string       `json:"permissions,omitempty" jsonschema:"Replacement permission list; [] grants no actions"`
-	AllowedIPAddresses  *string        `json:"allowed_ip_addresses,omitempty" jsonschema:"Space-separated IP addresses or CIDR ranges; null removes restrictions"`
-	AllowAllQueues      bool           `json:"allow_all_queues,omitempty" jsonschema:"True clears queue restrictions; false on creation requires allowed_queue_ids"`
-	AllowedQueueIDs     []string       `json:"allowed_queue_ids,omitempty" jsonschema:"Replacement queue UUIDs, not keys; a nonempty list restricts access to those queues"`
-	Enabled             bool           `json:"enabled,omitempty" jsonschema:"False stops new registrations without disconnecting existing agents"`
+	OrgSlug             string   `json:"org_slug"`
+	ClusterID           string   `json:"cluster_id"`
+	OIDCClaimConditions *string  `json:"oidc_claim_conditions,omitempty" jsonschema:"CEL expression for additional claim checks; required for wildcard subjects. Null clears it."`
+	Permissions         []string `json:"permissions,omitempty" jsonschema:"Replacement permission list; [] grants no actions"`
+	AllowedIPAddresses  *string  `json:"allowed_ip_addresses,omitempty" jsonschema:"Space-separated IP addresses or CIDR ranges; null removes restrictions"`
+	AllowAllQueues      bool     `json:"allow_all_queues,omitempty" jsonschema:"True clears queue restrictions; false on creation requires allowed_queue_ids"`
+	AllowedQueueIDs     []string `json:"allowed_queue_ids,omitempty" jsonschema:"Replacement queue UUIDs, not keys; a nonempty list restricts access to those queues"`
+	Enabled             bool     `json:"enabled,omitempty" jsonschema:"False stops new registrations without disconnecting existing agents"`
 }
 
 type CreateAgentTrustPolicyArgs struct {
@@ -105,8 +104,7 @@ type UpdateAgentTrustPolicyArgs struct {
 	OIDCSubject string `json:"oidc_subject,omitempty"`
 }
 
-// Use argument presence rather than the decoded zero value: false, [] and {}
-// all change policy access when explicitly supplied.
+// Explicit false and [] change policy access, unlike omitted fields.
 func policyField[T any](value T, raw json.RawMessage) buildkite.Optional[T] {
 	if raw == nil {
 		return buildkite.Optional[T]{}
@@ -132,7 +130,6 @@ func CreateAgentTrustPolicy() (mcp.Tool, mcp.ToolHandlerFor[CreateAgentTrustPoli
 
 		policy, _, err := DepsFromContext(ctx).AgentTrustPoliciesClient.Create(ctx, args.OrgSlug, args.ClusterID, buildkite.AgentTrustPolicyCreate{
 			Name: args.Name, OIDCIssuer: args.OIDCIssuer, OIDCSubject: args.OIDCSubject,
-			OIDCClaims:          policyField(args.OIDCClaims, fields["oidc_claims"]),
 			OIDCClaimConditions: nullableString(args.OIDCClaimConditions, fields["oidc_claim_conditions"]),
 			Permissions:         policyField(args.Permissions, fields["permissions"]),
 			AllowedIPAddresses:  nullableString(args.AllowedIPAddresses, fields["allowed_ip_addresses"]),
@@ -167,7 +164,6 @@ func UpdateAgentTrustPolicy() (mcp.Tool, mcp.ToolHandlerFor[UpdateAgentTrustPoli
 			Name:                policyField(args.Name, fields["name"]),
 			OIDCIssuer:          policyField(args.OIDCIssuer, fields["oidc_issuer"]),
 			OIDCSubject:         policyField(args.OIDCSubject, fields["oidc_subject"]),
-			OIDCClaims:          policyField(args.OIDCClaims, fields["oidc_claims"]),
 			OIDCClaimConditions: nullableString(args.OIDCClaimConditions, fields["oidc_claim_conditions"]),
 			Permissions:         policyField(args.Permissions, fields["permissions"]),
 			AllowedIPAddresses:  nullableString(args.AllowedIPAddresses, fields["allowed_ip_addresses"]),

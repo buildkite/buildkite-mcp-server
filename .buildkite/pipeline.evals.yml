@@ -34,6 +34,10 @@ steps:
   - label: ":buildkite: Running scenarios"
     key: agent
     command: ./scripts/babystand.sh
+    # Placeholder: the first job grows the step to one job per matrix entry
+    # (.buildkite/hooks/post-checkout runs evals/scripts/size-matrix.sh).
+    # Job N of the parallel set runs matrix entry N (see babystand.sh).
+    parallelism: 1
     # The scenario builds this (blocking) eval agent waits on run in the
     # EVAL_ORG_SLUG org (see above), on a different cluster's agents, so sharing
     # this repo's hosted queue cannot starve them.
@@ -62,6 +66,10 @@ steps:
             # front them.
             - CURSOR_API_KEY
             - BUILDKITE_BUILD_URL
+            # The plugin only forwards listed vars; babystand.sh uses these to
+            # pick the one matrix entry this parallel job runs.
+            - BUILDKITE_PARALLEL_JOB
+            - BUILDKITE_PARALLEL_JOB_COUNT
             # Pin the MCP server source cursor-cloud.sh builds in Cursor's VM
             # to the commit under review (mcp_version: source). Interpolated
             # at pipeline-upload time, when BUILDKITE_COMMIT is this commit.

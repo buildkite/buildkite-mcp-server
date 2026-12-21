@@ -373,6 +373,22 @@ func newToolDef[In, Out any](toolFunc func() (mcp.Tool, mcp.ToolHandlerFor[In, O
 	}
 }
 
+// withApp registers the HTML resource only on servers that enable this tool.
+func (td ToolDefinition) withApp(uri, name, html string) ToolDefinition {
+	register := td.Register
+	td.Register = func(s *mcp.Server) {
+		register(s)
+		const mime = "text/html;profile=mcp-app"
+		s.AddResource(&mcp.Resource{URI: uri, Name: name, MIMEType: mime}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+				URI: uri, MIMEType: mime, Text: html,
+				Meta: mcp.Meta{"ui": map[string]any{"csp": map[string]any{}, "prefersBorder": true}},
+			}}}, nil
+		})
+	}
+	return td
+}
+
 // CreateBuiltinToolsets creates the default toolsets with all available tools.
 // Tool functions retrieve their dependencies from the request context at call time.
 func CreateBuiltinToolsets() map[string]Toolset {
@@ -394,7 +410,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.CreateAgentTrustPolicy),
 				newToolDef(buildkite.UpdateAgentTrustPolicy),
 				newToolDef(buildkite.GetClusterQueue),
-				newToolDef(buildkite.GetClusterQueueInsights),
+				newToolDef(buildkite.GetClusterQueueInsights).withApp(buildkite.QueueInsightsAppURI, "Queue Insights", buildkite.QueueInsightsHTML),
 				newToolDef(buildkite.ListClusterQueues),
 				newToolDef(buildkite.CreateClusterQueue),
 				newToolDef(buildkite.UpdateClusterQueue),
@@ -553,7 +569,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 			Name:        "Build Investigations",
 			Description: "Cross-domain tools for diagnosing failures and comparing builds",
 			Tools: []ToolDefinition{
-				newToolDef(buildkite.GetBuildFailureSummary),
+				newToolDef(buildkite.GetBuildFailureSummary).withApp(buildkite.FailureSummaryAppURI, "Build Failure Summary", buildkite.FailureSummaryHTML),
 				newToolDef(buildkite.CompareBuilds),
 			},
 		},

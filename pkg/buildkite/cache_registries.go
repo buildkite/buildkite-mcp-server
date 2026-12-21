@@ -117,7 +117,7 @@ func CreateCacheRegistry() (mcp.Tool, mcp.ToolHandlerFor[CreateCacheRegistryArgs
 		Description: "Create a cache registry in a cluster. Optional metadata and policy may be omitted, set, or explicitly cleared",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create Cache Registry",
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: new(false),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args CreateCacheRegistryArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.CreateCacheRegistry")
@@ -164,7 +164,7 @@ func UpdateCacheRegistry() (mcp.Tool, mcp.ToolHandlerFor[UpdateCacheRegistryArgs
 		Description: "Update a cache registry by UUID. Omitted fields remain unchanged; nullable metadata and policy may be set or explicitly cleared",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update Cache Registry",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args UpdateCacheRegistryArgs) (*mcp.CallToolResult, any, error) {
 		ctx, span := trace.Start(ctx, "buildkite.UpdateCacheRegistry")
@@ -210,7 +210,7 @@ func SetDefaultCacheRegistry() (mcp.Tool, mcp.ToolHandlerFor[SetDefaultCacheRegi
 		Description: "Set a cluster's default cache registry by UUID. A cluster always has a default, so this switches it to another registry in the same cluster rather than clearing it. Returns the updated cluster",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Set Default Cache Registry",
-			DestructiveHint: boolPtr(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  true,
 		},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, args SetDefaultCacheRegistryArgs) (*mcp.CallToolResult, any, error) {

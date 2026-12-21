@@ -1,4 +1,6 @@
-# Eval matrix — babystand.sh executes each entry, in order.
+# Eval matrix. In CI each entry runs as its own parallel job (the agent step's
+# first job sets its parallelism to the entry count; job N runs entry N).
+# Locally, babystand.sh runs every entry sequentially, in order.
 #
 # Per entry:
 #   id            Stable key. Namespaces run artifacts (runs/<id>/) and per-entry
@@ -16,8 +18,8 @@
 #                 is unset; both prepend prompts/system.md to the prompt rather
 #                 than sending a system prompt (no equivalent channel).
 #                 cursor metrics are partial (no token usage in its
-#                 stream-json: tokens/cost null); cursor-cloud reports real
-#                 token totals (Cloud Agents /usage) but null cost and null
+#                 stream-json: tokens null); cursor-cloud reports real
+#                 token totals (Cloud Agents /usage) but null
 #                 message counts (its transcript is an SSE delta stream).
 #                 cursor-cloud runs in Cursor's cloud VM, so it needs no local
 #                 permission posture — but DOES need the Cursor GitHub
@@ -30,7 +32,7 @@
 #                 sonnet-4.5, gpt-5.2, ... — see `cursor-agent --list-models`,
 #                 or GET https://api.cursor.com/v1/models for cursor-cloud;
 #                 ids rotate, aliases like `composer` track latest).
-#                 Defaults: claude-opus-4-8 / composer / for cursor-cloud,
+#                 Defaults: claude-opus-5-5 / composer / for cursor-cloud,
 #                 unset (the Cursor account's default model applies — pin one
 #                 here for stable cross-build comparisons).
 #   prompt        Name of a template under prompts/<prompt>.md. Rendered with the
@@ -157,7 +159,7 @@ matrix:
   # The original babystand scenario: drive a red CI branch to green.
   #- id: red-to-green-complete
   #  agent: claude
-  #  model: claude-opus-4-8
+  #  model: claude-opus-5-5
   #  prompt: red-to-green-complete
   #  scenario:
   #    id: test-broken-and-failed-jobs
@@ -209,7 +211,7 @@ matrix:
   # on the eval repo; skipped loudly while the key is unset. The MCP server is
   # built inside the VM from the commit under review (mcp_cursor_cloud.json),
   # preserving mcp_version: source. Metrics include real token totals (unlike
-  # the cursor CLI) but null cost/message counts.
+  # the cursor CLI) but null message counts.
   #- id: red-to-green-complete-cursor-cloud
   #  agent: cursor-cloud
   #  model: composer-2.5
@@ -236,7 +238,7 @@ matrix:
   #       to run. Uncomment if you want to test MCP against it.
   - id: red-to-green-comment-only
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params: {}
     prompt: red-to-green-comment-only
@@ -254,7 +256,7 @@ matrix:
   # evals/Dockerfile.
   # - id: red-to-green-comment-only-cli
   #   agent: claude
-  #   model: claude-opus-4-8
+  #   model: claude-opus-5-5
   #   mode: cli
   #   mode_params:
   #     download_url: https://github.com/buildkite/cli/releases/download/v3.59.1/bk_3.59.1_linux_amd64.tar.gz
@@ -282,7 +284,7 @@ matrix:
   # scripts/resolve-fixture-job.sh.
   - id: diagnose-job
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params: {}
     prompt: diagnose-job
@@ -294,7 +296,7 @@ matrix:
 
   - id: diagnose-job-program-status
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params:
       toolsets: all,program_status
@@ -309,7 +311,7 @@ matrix:
   # Transient cache error that cleared, then a fatal migration failure.
   - id: diagnose-job-recovered-then-fatal
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params: {}
     prompt: diagnose-job
@@ -321,7 +323,7 @@ matrix:
 
   - id: diagnose-job-recovered-then-fatal-program-status
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params:
       toolsets: all,program_status
@@ -335,7 +337,7 @@ matrix:
   # A job that timed out at an interactive approval prompt.
   - id: diagnose-job-timed-out-blocked
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params: {}
     prompt: diagnose-job
@@ -347,7 +349,7 @@ matrix:
 
   - id: diagnose-job-timed-out-blocked-program-status
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params:
       toolsets: all,program_status
@@ -361,7 +363,7 @@ matrix:
   # Two tools (lint and typecheck) failing in one job.
   - id: diagnose-job-multi-error
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params: {}
     prompt: diagnose-job
@@ -373,7 +375,7 @@ matrix:
 
   - id: diagnose-job-multi-error-program-status
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params:
       toolsets: all,program_status
@@ -387,7 +389,7 @@ matrix:
   # Control: a failed job that emits no program status at all.
   - id: diagnose-job-no-markers
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params: {}
     prompt: diagnose-job
@@ -399,7 +401,7 @@ matrix:
 
   - id: diagnose-job-no-markers-program-status
     agent: claude
-    model: claude-opus-4-8
+    model: claude-opus-5-5
     mode: mcp
     mode_params:
       toolsets: all,program_status
@@ -417,7 +419,7 @@ matrix:
   #            test
   # - id: analyze-build-speed
   #   agent: claude
-  #   model: claude-opus-4-8
+  #   model: claude-opus-5-5
   #   prompt: analyze-build
   #   scenario:
   #     id: anothertest-677

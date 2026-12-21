@@ -18,7 +18,7 @@ import (
 
 // failureSummaryArtifactsTestDeps returns a build whose problem jobs cover
 // every artifact eligibility case: job-failed, job-timed-out and job-canceled
-// ran; job-expired never reached an agent; job-broken never ran.
+// ran; job-expired never reached an agent; job-waiting never ran.
 func failureSummaryArtifactsTestDeps(artifactsClient ArtifactsClient) ToolDependencies {
 	return ToolDependencies{
 		BuildsClient: &MockBuildsClient{
@@ -37,8 +37,8 @@ func failureSummaryArtifactsTestDeps(artifactsClient ArtifactsClient) ToolDepend
 					}}, &buildkite.Response{}, nil
 				case "canceled":
 					return buildkite.JobsList{Items: []buildkite.Job{{ID: "job-canceled", State: "canceled"}}}, &buildkite.Response{}, nil
-				case "broken":
-					return buildkite.JobsList{Items: []buildkite.Job{{ID: "job-broken", State: "broken"}}}, &buildkite.Response{}, nil
+				case "waiting_failed":
+					return buildkite.JobsList{Items: []buildkite.Job{{ID: "job-waiting", State: "waiting_failed"}}}, &buildkite.Response{}, nil
 				default:
 					return buildkite.JobsList{}, &buildkite.Response{}, nil
 				}
@@ -160,7 +160,7 @@ func TestGetBuildFailureSummaryListsArtifactsOfJobsThatRan(t *testing.T) {
 	require.Equal(t, []string{"job-timed-out-artifact-0"}, artifactIDs(summaryJob(t, summary, "job-timed-out").Artifacts))
 	require.Equal(t, []string{"job-canceled-artifact-0"}, artifactIDs(summaryJob(t, summary, "job-canceled").Artifacts))
 	require.Empty(t, summaryJob(t, summary, "job-expired").Artifacts)
-	require.Empty(t, summaryJob(t, summary, "job-broken").Artifacts)
+	require.Empty(t, summaryJob(t, summary, "job-waiting").Artifacts)
 	require.False(t, anyArtifactsTruncated(summary))
 	require.Equal(t, FailureSummaryArtifact{
 		ID:       "job-failed-artifact-0",
@@ -249,7 +249,7 @@ func TestGetBuildFailureSummaryArtifactScope(t *testing.T) {
 	}{
 		{name: "scope not granted", scopes: "read_builds, read_build_logs, read_suites"},
 		{name: "scope granted", scopes: "read_builds, read_artifacts , read_suites", wantRead: true},
-		{name: "explicit opt-out with scope", scopes: "read_builds,read_artifacts", include: boolPtr(false)},
+		{name: "explicit opt-out with scope", scopes: "read_builds,read_artifacts", include: new(false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, requested := perJobArtifactsClient(t, map[string]int{"job-failed": 1}, nil)
@@ -437,15 +437,15 @@ func TestLimitFailureSummaryCollectionsDropsArtifactsBeforeAnnotations(t *testin
 	annotations := make([]FailureSummaryAnnotation, 3)
 	for i := range annotations {
 		annotations[i] = FailureSummaryAnnotation{
-			AnnotationSummary: AnnotationSummary{ID: fmt.Sprintf("annotation-%d", i), Style: "error"},
-			Body:              "failure",
+			ID: fmt.Sprintf("annotation-%d", i), Style: "error",
+			Body: "failure",
 		}
 	}
 	result := BuildFailureSummary{
 		Build: BuildFailureSummaryBuild{BuildSummary: BuildSummary{Number: 1, State: "failed"}},
 		Jobs: []FailureSummaryJob{{
-			JobSummary: JobSummary{ID: "job-failed", State: "failed"},
-			Artifacts:  failureSummaryArtifacts(failureSummaryTestArtifacts("job-failed", maxFailureSummaryArtifacts)),
+			ID: "job-failed", State: "failed",
+			Artifacts: failureSummaryArtifacts(failureSummaryTestArtifacts("job-failed", maxFailureSummaryArtifacts)),
 		}},
 		Annotations: annotations,
 	}

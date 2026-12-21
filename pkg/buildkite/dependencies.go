@@ -8,7 +8,8 @@ import (
 
 // FailureSummaryConfig controls server-side limits and optional lookups for failure summaries.
 type FailureSummaryConfig struct {
-	MaxJobs int
+	MaxJobs        int
+	UICapabilities map[string]bool
 	// IncludeErrorRecords should be set only when get_job_error_tail is advertised.
 	IncludeErrorRecords bool
 }

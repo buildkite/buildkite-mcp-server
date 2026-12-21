@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -111,9 +112,7 @@ func TestSchedulerToolsThroughMCP(t *testing.T) {
 		{"after": "a", "before": "b"}, {"per_page": -1}, {"per_page": 101},
 	} {
 		input := map[string]any{"org_slug": "acme", "pipeline_uuid": pipelineID, "build_uuid": buildID}
-		for k, v := range invalid {
-			input[k] = v
-		}
+		maps.Copy(input, invalid)
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_test_pools", Arguments: input})
 		require.NoError(t, err)
 		require.True(t, result.IsError)

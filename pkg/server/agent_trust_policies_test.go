@@ -24,9 +24,9 @@ func TestAgentTrustPolicyRequests(t *testing.T) {
 		{"list_agent_trust_policies", "GET", "?before=start", `{"before":"start"}`, `{"items":[]}`, `"items": []`},
 		{"get_agent_trust_policy", "GET", "/p1?include_deleted=true", `{"include_deleted":true}`, policy, "key fetch failed"},
 		{"create_agent_trust_policy", "POST", "", `{"name":"Deploy","oidc_issuer":"https://issuer.example","oidc_subject":"repo:acme/web:environment:prod"}`, policy, `"id": "p1"`},
-		{"create_agent_trust_policy", "POST", "", `{"name":"CI","oidc_issuer":"https://issuer.example","oidc_subject":"build","oidc_claims":{"repo":"web"},"allow_all_queues":false,"allowed_queue_ids":["queue-1"],"enabled":false}`, policy, `"enabled": false`},
+		{"create_agent_trust_policy", "POST", "", `{"name":"CI","oidc_issuer":"https://issuer.example","oidc_subject":"repo:acme/web:*","oidc_claim_conditions":"claims.repository_owner_id == \"123\"","allow_all_queues":false,"allowed_queue_ids":["queue-1"],"enabled":false}`, policy, `"enabled": false`},
 		{"update_agent_trust_policy", "PATCH", "/p1", `{"enabled":false}`, policy, `"enabled": false`},
-		{"update_agent_trust_policy", "PATCH", "/p1", `{"allowed_ip_addresses":null,"oidc_claim_conditions":null,"oidc_claims":{},"permissions":[],"allowed_queue_ids":[],"allow_all_queues":false}`, policy, `"id": "p1"`},
+		{"update_agent_trust_policy", "PATCH", "/p1", `{"allowed_ip_addresses":null,"oidc_claim_conditions":null,"permissions":[],"allowed_queue_ids":[],"allow_all_queues":false}`, policy, `"id": "p1"`},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +76,8 @@ func TestAgentTrustPolicyErrors(t *testing.T) {
 		{"list_agent_trust_policies", `{}`, "Not Found"},
 		{"list_agent_trust_policies", `{"after":"a","before":"b"}`, "mutually exclusive"},
 		{"create_agent_trust_policy", `{"name":"CI","oidc_issuer":"https://issuer.example"}`, "oidc_subject"},
+		{"create_agent_trust_policy", `{"name":"CI","oidc_issuer":"https://issuer.example","oidc_subject":"build","oidc_claims":{"repo":"web"}}`, "oidc_claims"},
+		{"update_agent_trust_policy", `{"policy_id":"p1","enabled":true,"oidc_claims":{"repo":"web"}}`, "oidc_claims"},
 		{"update_agent_trust_policy", `{"policy_id":"p1","permissions":null}`, "permissions"},
 	} {
 		args := map[string]any{"org_slug": "acme", "cluster_id": "cluster-1"}

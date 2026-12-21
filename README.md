@@ -40,17 +40,21 @@ By default, it returns current agent and job counts plus recent completions and 
 
 Each include works independently. `time_period` accepts `1h` (the default), `24h` or `7d`; it requires `history` or `history_comparison` and does not affect `hourly_changes`. The API validates options and access.
 
+Hosts that support MCP Apps can display interactive charts for `history` and `history_comparison`. Set `view` to `activity` (the default) or `wait_times` to choose the initial tab. You can switch tabs without another request. For a `1h` comparison, the charts show both hours together. All hosts receive the same JSON text.
+
 Current counts are snapshots; history counts use the last value per bucket; hourly averages can be fractional. Responses retain null values, timestamps, coverage and limitations. Null means unavailable, not zero. Check these fields before interpreting changes.
 
 ## Reading job diagnostics
 
 `get_job_diagnostics` accepts `org_slug` and a job UUID in `job_id`. It is available in `builds` and `retries`, including read-only and minimum-access modes, and requires `read_builds` plus the Job Diagnostics feature enabled for the organization.
 
-It returns job lifecycle and timings, retry policy, concurrency context and capacity requirements. The optional comma-separated `include` parameter accepts `auto`, `dependencies`, `events`, `insights` and `guidance`; omit it to leave optional reads and guidance off. `auto` lets the API select evidence based on the job and availability. Explicit evidence includes can extend that selection. `guidance` adds server-provided findings and leads from the returned evidence without extra reads. Additional scopes, permissions, feature flags and entitlement determine which evidence is available; the API reports limitations per section.
+It returns job lifecycle and timings, retry policy, concurrency context and capacity requirements. The optional comma-separated `include` parameter accepts `auto`, `dependencies`, `errors`, `events`, `insights` and `guidance`; omit it to leave optional reads and guidance off. `auto` lets the API select evidence based on the job and availability. Explicit evidence includes can extend that selection. `guidance` adds server-provided findings and leads from the returned evidence without extra reads. Additional scopes, permissions, feature flags and entitlement determine which evidence is available; the API reports limitations per section.
+
+To investigate a failed command, pass `include=errors` or `include=auto,errors`. Only an explicit `errors` request reads the job log for OSC error markers. `errors.items` contains the reports, with up to 4 KiB of log output for the last report. An empty list means the API found no reports. Without `read_build_logs`, the API returns `null` for `errors.items` and sets `errors.limitations.missing_scope` while preserving the other diagnostics.
 
 The response preserves nulls, empty collections, resource references, limitations and retry-policy notes. Null evidence is not an observed empty result. Context is current rather than historical, dependency expansion and event selections are bounded, and queue insights do not establish why a particular job waited. Retry policy does not establish current retry eligibility. Read each guidance finding's evidence pointers, limits and next check; empty findings do not establish that the job is healthy.
 
-Known response fields are decoded into SDK types. Event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
+Known response fields are decoded into SDK types. Error items, event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
 
 ## Reading organization usage
 
@@ -135,7 +139,9 @@ It does not require reading logs or changing jobs.
 The `clusters` toolset includes agent trust policies by default. You need `manage_cluster` on the cluster, even for reads.
 
 - `list_agent_trust_policies` and `get_agent_trust_policy` require `read_clusters`. Supply `org_slug` and `cluster_id`, then use a policy's UUID as `policy_id` for get or update. List accepts `per_page` and either `after` or `before` from the pagination links. Both reads accept `include_deleted` to inspect deleted policies and revocation progress.
-- `create_agent_trust_policy` and `update_agent_trust_policy` require `write_clusters`. Create requires `name`, `oidc_issuer` and `oidc_subject`. Scope the subject to a specific repository, environment or branch. On update, omitted fields stay unchanged. Use `[]` to remove permissions, `{}` to clear exact claim matches, and `null` to clear `oidc_claim_conditions` or `allowed_ip_addresses`.
+- `create_agent_trust_policy` and `update_agent_trust_policy` require `write_clusters`. Create requires `name`, `oidc_issuer` and `oidc_subject`. Scope the subject to a specific repository, environment or branch. On update, omitted fields stay unchanged. Use `[]` to remove permissions and `null` to clear `oidc_claim_conditions` or `allowed_ip_addresses`.
+
+Use a CEL expression in `oidc_claim_conditions` for additional claim checks, for example `claims.repository_owner_id == "123" && claims.ref == "refs/heads/main"`. A subject containing `*` requires a valid condition and at least one character other than whitespace or `*`.
 
 Read-only mode excludes both writes. Minimum-access mode excludes all four tools. Set `enabled: false` to stop new registrations without disconnecting existing agents. The toolset cannot delete policies or revoke agent access.
 
