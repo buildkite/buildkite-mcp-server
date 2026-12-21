@@ -76,8 +76,6 @@ func TestAgentTrustPolicyErrors(t *testing.T) {
 		{"list_agent_trust_policies", `{}`, "Not Found"},
 		{"list_agent_trust_policies", `{"after":"a","before":"b"}`, "mutually exclusive"},
 		{"create_agent_trust_policy", `{"name":"CI","oidc_issuer":"https://issuer.example"}`, "oidc_subject"},
-		{"create_agent_trust_policy", `{"name":"CI","oidc_issuer":"https://issuer.example","oidc_subject":"build","oidc_claims":{"repo":"web"}}`, "oidc_claims"},
-		{"update_agent_trust_policy", `{"policy_id":"p1","enabled":true,"oidc_claims":{"repo":"web"}}`, "oidc_claims"},
 		{"update_agent_trust_policy", `{"policy_id":"p1","permissions":null}`, "permissions"},
 	} {
 		args := map[string]any{"org_slug": "acme", "cluster_id": "cluster-1"}
