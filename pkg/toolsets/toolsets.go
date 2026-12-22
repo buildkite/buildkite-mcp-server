@@ -395,7 +395,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 	return map[string]Toolset{
 		ToolsetClusters: {
 			Name:        "Cluster Management",
-			Description: "Tools for managing Buildkite clusters, cluster queues, and agent tokens",
+			Description: "Tools for managing Buildkite clusters, cluster queues, agent tokens, and agent trust policies",
 			Tools: []ToolDefinition{
 				newToolDef(buildkite.GetCluster),
 				newToolDef(buildkite.ListClusters),
@@ -405,6 +405,10 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.GetClusterToken),
 				newToolDef(buildkite.CreateClusterToken),
 				newToolDef(buildkite.UpdateClusterToken),
+				newToolDef(buildkite.ListAgentTrustPolicies),
+				newToolDef(buildkite.GetAgentTrustPolicy),
+				newToolDef(buildkite.CreateAgentTrustPolicy),
+				newToolDef(buildkite.UpdateAgentTrustPolicy),
 				newToolDef(buildkite.GetClusterQueue),
 				newToolDef(buildkite.GetClusterQueueInsights).withApp(buildkite.QueueInsightsAppURI, "Queue Insights", buildkite.QueueInsightsHTML),
 				newToolDef(buildkite.ListClusterQueues),

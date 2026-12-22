@@ -18,7 +18,7 @@ import (
 
 func TestFailureSummaryAppResource(t *testing.T) {
 	const uri = "ui://buildkite/failure-summary/v1.html"
-	session := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithToolsets("investigations")))
+	session := connectTestSession(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithToolsets("investigations")))
 	tools, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	var app any
@@ -37,7 +37,7 @@ func TestFailureSummaryAppResource(t *testing.T) {
 	require.Contains(t, content.Text, "<!doctype html>")
 	require.Equal(t, map[string]any{"csp": map[string]any{}, "prefersBorder": true}, content.Meta["ui"])
 
-	limited := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithMinimumAccess(true)))
+	limited := connectTestSession(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithMinimumAccess(true)))
 	_, err = limited.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
 	require.Error(t, err)
 }
@@ -104,7 +104,7 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 			srv := NewMCPServer("test", buildkite.ToolDependencies{
 				BuildsClient: client.Builds, JobsClient: client.Jobs, ProgramStatusClient: &buildkite.BuildkiteClientAdapter{Client: client},
 			}, tt.options...)
-			session := connectProgramStatusTest(t, srv)
+			session := connectTestSession(t, srv)
 			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
 				Name: "get_build_failure_summary", Arguments: json.RawMessage(`{"org_slug":"acme","pipeline_slug":"web","build_number":"19"}`),
 			})
@@ -191,7 +191,7 @@ func TestGetJobErrorTailAcceptsOnlyURL(t *testing.T) {
 	srv := NewMCPServer("test", buildkite.ToolDependencies{
 		JobsClient: client.Jobs, ProgramStatusClient: &buildkite.BuildkiteClientAdapter{Client: client},
 	}, WithToolsets("program_status"))
-	session := connectProgramStatusTest(t, srv)
+	session := connectTestSession(t, srv)
 	for _, suffix := range []string{"/list?sid=" + stepID + "&tab=output", "/list?key=tests", "/list?jid=" + jobID} {
 		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
 			Name: "get_job_error_tail", Arguments: map[string]any{"url": "https://buildkite.com" + buildPath + suffix},
@@ -202,7 +202,7 @@ func TestGetJobErrorTailAcceptsOnlyURL(t *testing.T) {
 	}
 }
 
-func connectProgramStatusTest(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
+func connectTestSession(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := srv.Connect(t.Context(), serverTransport, nil)

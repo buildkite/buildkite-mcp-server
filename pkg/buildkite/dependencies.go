@@ -21,6 +21,7 @@ type ToolDependencies struct {
 	PipelineSchedulesClient     PipelineSchedulesClient
 	ClustersClient              ClustersClient
 	ClusterTokensClient         ClusterTokensClient
+	AgentTrustPoliciesClient    AgentTrustPoliciesClient
 	ClusterSecretsClient        ClusterSecretsClient
 	CacheRegistriesClient       CacheRegistriesClient
 	PackageRegistriesClient     PackageRegistriesClient
