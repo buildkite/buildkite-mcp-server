@@ -10,6 +10,7 @@ import (
 )
 
 type MockOrganizationsClient struct {
+	OrganizationsClient
 	ListFunc func(ctx context.Context, options *buildkite.OrganizationListOptions) ([]buildkite.Organization, *buildkite.Response, error)
 }
 
