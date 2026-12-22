@@ -751,6 +751,9 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 			assert.Equal([]string{"read_builds"}, tool.RequiredScopes)
 			assert.True(tool.IsReadOnly())
 			assert.True(tool.IsMinimumAccess())
+		case "list_hosted_agent_incidents":
+			assert.Empty(tool.RequiredScopes)
+			assert.True(tool.IsMinimumAccess())
 		case "create_build", "rebuild_build", "cancel_build", "unblock_job":
 			assert.Equal([]string{"write_builds"}, tool.RequiredScopes)
 		}
@@ -759,6 +762,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 	assert.Contains(buildToolNames, "retry_failed_jobs")
 	assert.Contains(buildToolNames, "get_job_concurrency")
 	assert.Contains(buildToolNames, "get_job_diagnostics")
+	assert.Contains(buildToolNames, "list_hosted_agent_incidents")
 
 	tests, exists := registry.Get(ToolsetTests)
 	assert.True(exists)
@@ -805,7 +809,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 func TestRetryToolset(t *testing.T) {
 	registry := NewToolsetRegistry()
 	registry.RegisterToolsets(CreateBuiltinToolsets())
-	readTools := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics", "search_logs", "tail_logs", "read_logs"}
+	readTools := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics", "list_hosted_agent_incidents", "search_logs", "tail_logs", "read_logs"}
 
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("read_only=%t", readOnly), func(t *testing.T) {
@@ -836,9 +840,9 @@ func TestOverlappingToolsets(t *testing.T) {
 	selected := []string{ToolsetRetries, ToolsetBuilds, ToolsetLogs}
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("read_only=%t", readOnly), func(t *testing.T) {
-			expectedCount := 21
+			expectedCount := 22
 			if readOnly {
-				expectedCount = 14
+				expectedCount = 15
 			}
 			for _, tools := range [][]ToolDefinition{
 				registry.GetToolsForToolsets(selected, readOnly),

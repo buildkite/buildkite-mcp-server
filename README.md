@@ -56,6 +56,14 @@ The response preserves nulls, empty collections, resource references, limitation
 
 Known response fields are decoded into SDK types. Error items, event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
 
+## Checking hosted agent incidents
+
+`list_hosted_agent_incidents` reads the public [Buildkite](https://www.buildkitestatus.com/history) and [Namespace](https://namespace-status.com/history) status feeds. It's available in `builds` and `retries`, including read-only and minimum-access modes. It needs no additional scopes. The server fetches each feed without Buildkite credentials and filters locally. Neither site receives job identifiers or query times.
+
+Pass RFC 3339 `from` and `to` timestamps up to 24 hours apart. For a hosted job, use `details.lifecycle.runnable_at` from `get_job_diagnostics` through `started_at`, or `ended_at` if it never started. Use `observed_at` for a job still waiting. Retries can inherit `scheduled_at` from an earlier attempt.
+
+The tool includes reports within an hour of the window because publication can lag. Check each source's coverage and read the linked updates for the actual impact times and affected platforms. A report about new queue creation, for example, may explicitly exclude jobs on existing queues. An overlap doesn't establish why a job waited. An empty list means no nearby reports in that feed; `null` means the feed was unavailable.
+
 ## Reading organization usage
 
 `list_organization_usage` is in the `usage` toolset and requires `read_usages` plus permission to view the organization's usage. It accepts `org_slug`, a `resource` such as `managed_tests`, `hosted_jobs` or `artifact_storage`, optional inclusive `from` and `to` dates (`YYYY-MM-DD`, given together), `page`, and `per_page` (default 100, up to 500).
@@ -66,7 +74,8 @@ Each row is one UTC day of raw usage for the resource, split by pipeline, suite,
 
 The `retries` toolset supports investigating failures and retrying jobs without
 broader build-write access. It includes `list_builds`, `get_build`,
-`wait_for_build`, `list_jobs`, `get_job`, `get_job_concurrency`, `get_job_diagnostics`, `search_logs`, `tail_logs`, `read_logs`,
+`wait_for_build`, `list_jobs`, `get_job`, `get_job_concurrency`, `get_job_diagnostics`,
+`list_hosted_agent_incidents`, `search_logs`, `tail_logs`, `read_logs`,
 `retry_job`, and `retry_failed_jobs`. It requires `read_builds`,
 `read_build_logs`, and `retry_builds` scopes, not `write_builds`.
 
