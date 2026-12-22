@@ -588,9 +588,10 @@ func CreateBuiltinToolsets() map[string]Toolset {
 		},
 		ToolsetUsage: {
 			Name:        "Organization Usage",
-			Description: "Tools for reading an organization's raw daily usage",
+			Description: "Tools for reading an organization's daily usage and hosted agent limits",
 			Tools: []ToolDefinition{
 				newToolDef(buildkite.ListOrganizationUsage),
+				newToolDef(buildkite.GetHostedAgentLimits),
 			},
 		},
 		ToolsetProgramStatus: {

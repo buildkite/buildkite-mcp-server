@@ -62,6 +62,8 @@ Known response fields are decoded into SDK types. Error items, event details, re
 
 Each row is one UTC day of raw usage for the resource, split by pipeline, suite, registry, cluster or model where the resource records them. Rows are not billed amounts. Without dates, it returns the current billing period. The API returns not found until usage API access is enabled for the organization.
 
+`get_hosted_agent_limits` uses the same toolset and permissions. Pass `org_slug` to read effective plan limits, platform limits and allowed instance shapes. A `null` limit means unknown, not zero or unlimited. Limits don't tell you how many agents are running or why a job waited. For daily usage, call `list_organization_usage` with `hosted_jobs` or `hosted_concurrent_agents`.
+
 ## Retrying builds with limited permissions
 
 The `retries` toolset supports investigating failures and retrying jobs without

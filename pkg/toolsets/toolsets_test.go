@@ -1158,19 +1158,64 @@ func TestUsageToolset(t *testing.T) {
 	registry.RegisterToolsets(CreateBuiltinToolsets())
 
 	readOnlyTools := registry.GetEnabledTools([]string{ToolsetUsage}, true)
-	require.Len(t, readOnlyTools, 1)
+	require.Len(t, readOnlyTools, 2)
 	require.Equal(t, "list_organization_usage", readOnlyTools[0].Tool.Name)
+	require.Equal(t, "get_hosted_agent_limits", readOnlyTools[1].Tool.Name)
+	require.Equal(t, []string{"read_usages"}, readOnlyTools[1].RequiredScopes)
 	require.Equal(t, []string{"read_usages"}, registry.GetRequiredScopes([]string{ToolsetUsage}, true))
+}
+
+func TestHostedAgentLimitsThroughMCP(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"available", http.StatusOK, `{
+			"status":"available","observed_at":"2026-12-22T10:15:30Z","source":"plan_with_overrides",
+			"limits":{"concurrency":0,"vcpus":32,"memory_gb":40,"vcpu_minutes":null},"unset_limits":["vcpu_minutes"],
+			"platform_limits":{"linux_amd64":{"concurrency":null,"vcpus":20,"memory_gb":40,"vcpu_minutes":2000}},
+			"allowed_instance_shapes":["LINUX_AMD64_2X4"],
+			"daily_usage":{"hosted_jobs":"https://api.buildkite.com/v2/organizations/acme/usages/hosted_jobs",
+			"hosted_concurrent_agents":"https://api.buildkite.com/v2/organizations/acme/usages/hosted_concurrent_agents"}
+		}`},
+		{"not applicable", http.StatusOK, `{"status":"not_applicable","observed_at":"2026-12-22T10:15:30Z"}`},
+		{"missing scope", http.StatusForbidden, `{"message":"Forbidden"}`},
+		{"not enabled", http.StatusNotFound, `{"message":"Not found"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/v2/organizations/acme/hosted-agent-limits", r.RequestURI)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+			client := builtinMCPClient(t, srv.URL, registry.GetEnabledTools([]string{ToolsetUsage}, true))
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: "get_hosted_agent_limits", Arguments: map[string]any{"org_slug": "acme"},
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.status != http.StatusOK, result.IsError)
+			require.Len(t, result.Content, 1)
+			require.JSONEq(t, tc.body, result.Content[0].(*mcp.TextContent).Text)
+		})
+	}
 }
 
 // Register the selected builtins, rather than individual handlers, so these
 // fixtures exercise the public names, schemas, and dependency middleware too.
-func githubWebhookProcessingMCPClient(t *testing.T, baseURL string, tools []ToolDefinition) *mcp.ClientSession {
+func builtinMCPClient(t *testing.T, baseURL string, tools []ToolDefinition) *mcp.ClientSession {
 	t.Helper()
 	api, err := buildkiteapi.NewOpts(buildkiteapi.WithBaseURL(baseURL + "/"))
 	require.NoError(t, err)
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "test"}, nil)
-	server.AddReceivingMiddleware(buildkite.InjectDepsMiddleware(buildkite.ToolDependencies{PipelinesClient: api.Pipelines}))
+	server.AddReceivingMiddleware(buildkite.InjectDepsMiddleware(buildkite.ToolDependencies{
+		PipelinesClient: api.Pipelines, OrganizationsClient: api.Organizations,
+	}))
 	for _, tool := range tools {
 		tool.Register(server)
 	}
@@ -1213,7 +1258,7 @@ func TestPipelineGitHubWebhookProcessingThroughMCP(t *testing.T) {
 					_, _ = io.WriteString(w, state.response)
 				}))
 				t.Cleanup(srv.Close)
-				client := githubWebhookProcessingMCPClient(t, srv.URL, registry.GetEnabledTools([]string{ToolsetPipelines}, false))
+				client := builtinMCPClient(t, srv.URL, registry.GetEnabledTools([]string{ToolsetPipelines}, false))
 				args := map[string]any{"org_slug": "acme", "pipeline_slug": "synthetic"}
 				// Telemetry is optional, and must never become an API parameter.
 				if state.name == "disabled by user" {
@@ -1257,7 +1302,7 @@ func TestPipelineGitHubWebhookProcessingAPIErrorsThroughMCP(t *testing.T) {
 					_, _ = io.WriteString(w, failure.body)
 				}))
 				t.Cleanup(srv.Close)
-				client := githubWebhookProcessingMCPClient(t, srv.URL, registry.GetEnabledTools([]string{ToolsetPipelines}, false))
+				client := builtinMCPClient(t, srv.URL, registry.GetEnabledTools([]string{ToolsetPipelines}, false))
 				result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
 					Name: name, Arguments: map[string]any{"org_slug": "acme", "pipeline_slug": "synthetic"},
 				})
@@ -1314,7 +1359,7 @@ func TestPipelineGitHubWebhookProcessingSelectionAndSchemas(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 			}))
 			t.Cleanup(srv.Close)
-			client := githubWebhookProcessingMCPClient(t, srv.URL, selection.tools)
+			client := builtinMCPClient(t, srv.URL, selection.tools)
 			listed, err := client.ListTools(context.Background(), nil)
 			require.NoError(t, err)
 			byName := make(map[string]*mcp.Tool)
