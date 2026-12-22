@@ -61,8 +61,7 @@ func fetchTokenFrom1Password(opID string) (string, error) {
 }
 
 func expandExecErr(err error) error {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Errorf("command failed: %s", string(exitErr.Stderr))
 	}
 	return err

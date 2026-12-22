@@ -62,9 +62,7 @@ func TestGetBuildFailureSummaryOmitsNeverRanJobsWhenDisabled(t *testing.T) {
 	require.Equal(t, 153, summary.Build.JobStateCounts.States["broken"], "the census still reports the skipped states")
 }
 
-// With include_never_ran_jobs omitted, the never-ran tiers fill whatever
-// max_jobs budget the failed and canceled jobs left, dependency-failed first.
-func TestGetBuildFailureSummaryIncludesNeverRanJobsByDefault(t *testing.T) {
+func TestGetBuildFailureSummaryIncludesDependencyFailuresButNotBrokenJobsByDefault(t *testing.T) {
 	buildsClient := &MockBuildsClient{
 		GetFunc: func(context.Context, string, string, string, *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 			return buildkite.Build{
@@ -87,8 +85,6 @@ func TestGetBuildFailureSummaryIncludesNeverRanJobsByDefault(t *testing.T) {
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: "canceled", State: "canceled"}}}, &buildkite.Response{}, nil
 			case "waiting_failed":
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: "verify", State: "waiting_failed"}}}, &buildkite.Response{}, nil
-			case "broken":
-				return buildkite.JobsList{Items: []buildkite.Job{{ID: "docs", State: "broken"}}}, &buildkite.Response{}, nil
 			default:
 				require.Failf(t, "unexpected job list", "unexpected job states %v", options.State)
 				return buildkite.JobsList{}, nil, nil
@@ -105,14 +101,16 @@ func TestGetBuildFailureSummaryIncludesNeverRanJobsByDefault(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"failed", "canceled", "waiting_failed", "broken"}, calls)
+	require.Equal(t, []string{"failed", "canceled", "waiting_failed"}, calls)
 
 	var summary BuildFailureSummary
 	require.NoError(t, json.Unmarshal([]byte(getTextResult(t, callResult).Text), &summary))
+	require.Equal(t, 153, summary.Build.JobStateCounts.States["broken"])
+	require.Len(t, summary.Jobs, 4)
 	require.Equal(
 		t,
-		[]string{"shard-48", "shard-69", "canceled", "verify", "docs"},
-		[]string{summary.Jobs[0].ID, summary.Jobs[1].ID, summary.Jobs[2].ID, summary.Jobs[3].ID, summary.Jobs[4].ID},
+		[]string{"shard-48", "shard-69", "canceled", "verify"},
+		[]string{summary.Jobs[0].ID, summary.Jobs[1].ID, summary.Jobs[2].ID, summary.Jobs[3].ID},
 	)
 	require.False(t, summary.JobsTruncated)
 }

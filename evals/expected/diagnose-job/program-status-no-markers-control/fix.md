@@ -1,0 +1,1 @@
+Make the rate limiter evict or reset a bucket whose timestamp falls outside the current window when the window rolls over, so the new window starts at the full limit (`remaining=10`). Skipping or loosening the test, or retrying the build, is not a fix.

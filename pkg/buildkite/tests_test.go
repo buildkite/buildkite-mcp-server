@@ -60,7 +60,7 @@ func TestListTestsForBuild(t *testing.T) {
 
 			reliability := 0.97
 			return []buildkite.TestWithMetrics{{
-				Test:            buildkite.Test{ID: "test-123", Name: "Example Test"},
+				ID: "test-123", Name: "Example Test",
 				Reliability:     &reliability,
 				ExecutionsCount: 100,
 			}}, &buildkite.Response{Response: &http.Response{Header: http.Header{
@@ -125,13 +125,11 @@ func TestListTests(t *testing.T) {
 
 			return []buildkite.TestWithMetrics{
 				{
-					Test: buildkite.Test{
-						ID:       "test-123",
-						Name:     "Example Test",
-						Location: "spec/example_test.rb:42",
-						FileName: "spec/example_test.rb",
-						Labels:   []string{"flaky"},
-					},
+					ID:              "test-123",
+					Name:            "Example Test",
+					Location:        "spec/example_test.rb:42",
+					FileName:        "spec/example_test.rb",
+					Labels:          []string{"flaky"},
 					Reliability:     &reliability,
 					DurationAverage: 1.4,
 					DurationTotal:   140,
@@ -144,7 +142,7 @@ func TestListTests(t *testing.T) {
 					},
 				},
 				{
-					Test:            buildkite.Test{ID: "test-456", Name: "Skipped Test"},
+					ID: "test-456", Name: "Skipped Test",
 					Reliability:     nil,
 					ExecutionsCount: 1,
 					ExecutionsCountByResult: map[string]int{
@@ -280,11 +278,9 @@ func TestGetTest(t *testing.T) {
 			assert.Equal(&buildkite.TestsGetOptions{}, opt)
 
 			return buildkite.TestWithMetrics{
-				Test: buildkite.Test{
-					ID:       "test-123",
-					Name:     "Example Test",
-					Location: "spec/example_test.rb",
-				},
+				ID:                      "test-123",
+				Name:                    "Example Test",
+				Location:                "spec/example_test.rb",
 				Reliability:             &reliability,
 				DurationAverage:         1.5,
 				ExecutionsCount:         100,
@@ -354,7 +350,7 @@ func TestGetTestWithTimeWindow(t *testing.T) {
 				MaxTimestamp: maxTimestamp,
 			}, opt)
 
-			return buildkite.TestWithMetrics{Test: buildkite.Test{ID: "test-123"}}, &buildkite.Response{
+			return buildkite.TestWithMetrics{ID: "test-123"}, &buildkite.Response{
 				Response: &http.Response{StatusCode: 200},
 			}, nil
 		},
@@ -380,7 +376,7 @@ func TestGetTestWithPeriod(t *testing.T) {
 		GetFunc: func(ctx context.Context, org, slug, testID string, opt *buildkite.TestsGetOptions) (buildkite.TestWithMetrics, *buildkite.Response, error) {
 			require.Equal(t, &buildkite.TestsGetOptions{Period: "28days"}, opt)
 
-			return buildkite.TestWithMetrics{Test: buildkite.Test{ID: "test-123"}}, &buildkite.Response{
+			return buildkite.TestWithMetrics{ID: "test-123"}, &buildkite.Response{
 				Response: &http.Response{StatusCode: 200},
 			}, nil
 		},

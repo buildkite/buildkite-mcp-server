@@ -40,17 +40,21 @@ By default, it returns current agent and job counts plus recent completions and 
 
 Each include works independently. `time_period` accepts `1h` (the default), `24h` or `7d`; it requires `history` or `history_comparison` and does not affect `hourly_changes`. The API validates options and access.
 
+Hosts that support MCP Apps can display interactive charts for `history` and `history_comparison`. Set `view` to `activity` (the default) or `wait_times` to choose the initial tab. You can switch tabs without another request. For a `1h` comparison, the charts show both hours together. All hosts receive the same JSON text.
+
 Current counts are snapshots; history counts use the last value per bucket; hourly averages can be fractional. Responses retain null values, timestamps, coverage and limitations. Null means unavailable, not zero. Check these fields before interpreting changes.
 
 ## Reading job diagnostics
 
 `get_job_diagnostics` accepts `org_slug` and a job UUID in `job_id`. It is available in `builds` and `retries`, including read-only and minimum-access modes, and requires `read_builds` plus the Job Diagnostics feature enabled for the organization.
 
-It returns job lifecycle and timings, retry policy, concurrency context and capacity requirements. The optional comma-separated `include` parameter accepts `auto`, `dependencies`, `events`, `insights` and `guidance`; omit it to leave optional reads and guidance off. `auto` lets the API select evidence based on the job and availability. Explicit evidence includes can extend that selection. `guidance` adds server-provided findings and leads from the returned evidence without extra reads. Additional scopes, permissions, feature flags and entitlement determine which evidence is available; the API reports limitations per section.
+It returns job lifecycle and timings, retry policy, concurrency context and capacity requirements. The optional comma-separated `include` parameter accepts `auto`, `dependencies`, `errors`, `events`, `insights` and `guidance`; omit it to leave optional reads and guidance off. `auto` lets the API select evidence based on the job and availability. Explicit evidence includes can extend that selection. `guidance` adds server-provided findings and leads from the returned evidence without extra reads. Additional scopes, permissions, feature flags and entitlement determine which evidence is available; the API reports limitations per section.
+
+To investigate a failed command, pass `include=errors` or `include=auto,errors`. Only an explicit `errors` request reads the job log for OSC error markers. `errors.items` contains the reports, with up to 4 KiB of log output for the last report. An empty list means the API found no reports. Without `read_build_logs`, the API returns `null` for `errors.items` and sets `errors.limitations.missing_scope` while preserving the other diagnostics.
 
 The response preserves nulls, empty collections, resource references, limitations and retry-policy notes. Null evidence is not an observed empty result. Context is current rather than historical, dependency expansion and event selections are bounded, and queue insights do not establish why a particular job waited. Retry policy does not establish current retry eligibility. Read each guidance finding's evidence pointers, limits and next check; empty findings do not establish that the job is healthy.
 
-Known response fields are decoded into SDK types. Event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
+Known response fields are decoded into SDK types. Error items, event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
 
 ## Reading organization usage
 
@@ -127,6 +131,57 @@ and do not identify the concurrency group or its active predecessors.
 
 This tool depends on the phase 1 job concurrency REST endpoint being available.
 It does not require reading logs or changing jobs.
+
+---
+
+## Configuring scoped cluster agent tokens
+
+The `clusters` toolset includes `list_cluster_tokens`, `get_cluster_token`,
+`create_cluster_token`, and `update_cluster_token`. Reads require `read_clusters`;
+writes require `write_clusters` and are excluded by read-only mode. All four are
+excluded by minimum-access mode. These are cluster **agent tokens**, not the API
+access token used to authenticate MCP. The API enforces feature availability,
+organization/cluster access, supported permissions, and queue validation.
+
+List with `org_slug` and `cluster_id`, then use an item's `id` as `token_id`
+for get/update. To create a token limited to running jobs and reading metrics
+on one queue, call `create_cluster_token` with:
+
+```json
+{
+  "org_slug": "acme",
+  "cluster_id": "00000000-0000-4000-8000-000000000001",
+  "description": "Limited agent pool",
+  "permissions": ["run_jobs", "read_metrics"],
+  "allow_all_queues": false,
+  "allowed_queue_ids": ["00000000-0000-4000-8000-000000000002"]
+}
+```
+
+`permissions` is a replacement allowlist, not an additive change. Omission uses
+full permissions on create and preserves permissions on update; `[]` grants no
+permission-controlled actions. Queue access grants no actions by itself.
+
+Omitted queue settings default to all queues on create and preserve settings on
+update. Restricted creation (`allow_all_queues: false`) requires an explicit
+`allowed_queue_ids` list of REST queue UUIDs, not queue keys. `false` with `[]`
+allows no queues. On update, `allowed_queue_ids: []` clears bindings without
+changing `allow_all_queues`. To switch from restricted to all queues, explicitly
+send `allow_all_queues: true` and `allowed_queue_ids: []`; `true` with nonempty IDs
+is invalid. Explicit `null` is rejected, not treated as omission.
+
+Create requires `description` and also accepts `allowed_ip_addresses` and an
+RFC3339 `expires_at` at least 10 minutes in the future. Expiry cannot be updated.
+Update accepts description and IP restriction changes; an empty IP restriction
+string clears it. The API validates description values.
+
+Only creation returns the token secret; treat that tool result as a credential.
+List/get/update do not retrieve the secret. Permission and queue fields may be
+absent when their API features are disabled; absence is not evidence of
+unrestricted access. Queue changes affect **new agent registrations**, not
+existing agents or jobs. Local synthetic HTTP tests cover these request and
+readback contracts; deployed availability and permission enforcement require
+separate verification. No token deletion or rotation tools are included.
 
 ---
 

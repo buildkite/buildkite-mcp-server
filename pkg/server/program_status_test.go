@@ -16,9 +16,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFailureSummaryAppResource(t *testing.T) {
+	const uri = "ui://buildkite/failure-summary/v1.html"
+	session := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithToolsets("investigations")))
+	tools, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var app any
+	for _, tool := range tools.Tools {
+		if tool.Name == "get_build_failure_summary" {
+			app = tool.Meta["ui"]
+		}
+	}
+	require.Equal(t, map[string]any{"resourceUri": uri}, app)
+	resource, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	require.NoError(t, err)
+	require.Len(t, resource.Contents, 1)
+	content := resource.Contents[0]
+	require.Equal(t, uri, content.URI)
+	require.Equal(t, "text/html;profile=mcp-app", content.MIMEType)
+	require.Contains(t, content.Text, "<!doctype html>")
+	require.Equal(t, map[string]any{"csp": map[string]any{}, "prefersBorder": true}, content.Meta["ui"])
+
+	limited := connectProgramStatusTest(t, NewMCPServer("test", buildkite.ToolDependencies{}, WithMinimumAccess(true)))
+	_, err = limited.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	require.Error(t, err)
+}
+
 func TestFailureSummaryProgramStatus(t *testing.T) {
 	const buildPath = "/v2/organizations/acme/pipelines/web/builds/19"
-	const failureRecord = `{"record":{"id":"tests/unit","app":"test-runner","state":"error"}}`
+	records := map[string]string{
+		"with-record": `{"record":{"id":"deploy/apply","app":"terraform","state":"blocked","kind":"permission","message":"Approve the plan"}}`,
+		"third":       `{"record":{"id":"tests/unit","app":"test-runner","state":"error"}}`,
+	}
+	wantRecords := map[string]*buildkite.FailureSummaryErrorRecord{
+		"with-record": {ID: "deploy/apply", App: "terraform", State: "blocked", Kind: "permission", Message: "Approve the plan"},
+		"third":       {ID: "tests/unit", App: "test-runner", State: "error"},
+	}
 	var disabledOutput string
 	for _, tt := range []struct {
 		name      string
@@ -27,6 +60,8 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 		wantCalls int32
 	}{
 		{name: "default all", apiStatus: http.StatusOK},
+		{name: "read only", options: []ToolsetOption{WithReadOnly(true)}, apiStatus: http.StatusOK},
+		{name: "summary only", options: []ToolsetOption{WithToolsets("investigations")}, apiStatus: http.StatusOK},
 		{name: "explicitly disabled", options: []ToolsetOption{WithToolsets("all", "program_status"), WithDisabledToolsets("program_status")}, apiStatus: http.StatusOK},
 		{name: "enabled but endpoint returns not found", options: []ToolsetOption{WithToolsets("all", "program_status")}, apiStatus: http.StatusNotFound, wantCalls: 4},
 		{name: "enabled with failure record", options: []ToolsetOption{WithToolsets("all", "program_status")}, apiStatus: http.StatusOK, wantCalls: 4},
@@ -52,8 +87,9 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 						t.Errorf("unexpected record lookup: %s", r.URL)
 					}
 					w.WriteHeader(tt.apiStatus)
-					if strings.Contains(r.URL.Path, "/with-record/") && tt.apiStatus == http.StatusOK {
-						_, _ = io.WriteString(w, failureRecord)
+					jobID, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, buildPath+"/jobs/"), "/")
+					if record, ok := records[jobID]; ok && tt.apiStatus == http.StatusOK {
+						_, _ = io.WriteString(w, record)
 					} else {
 						_, _ = io.WriteString(w, `{"record":null}`)
 					}
@@ -75,6 +111,17 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			require.Equal(t, tt.wantCalls, calls.Load())
+			require.Nil(t, result.StructuredContent)
+			want := map[string]any{"ask_to_fix": true}
+			tools, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			for _, tool := range tools.Tools {
+				switch tool.Name {
+				case "retry_job", "tail_logs", "get_job_error_tail":
+					want[tool.Name] = true
+				}
+			}
+			require.Equal(t, want, result.Meta["ui_capabilities"])
 			output := result.Content[0].(*mcp.TextContent).Text
 			if tt.wantCalls == 0 {
 				require.NotContains(t, session.InitializeResult().Instructions, "get_job_error_tail")
@@ -90,9 +137,22 @@ func TestFailureSummaryProgramStatus(t *testing.T) {
 			var summary buildkite.BuildFailureSummary
 			require.NoError(t, json.Unmarshal([]byte(output), &summary))
 			require.Len(t, summary.Jobs, 5)
+			var raw struct {
+				Jobs []struct {
+					ID          string         `json:"id"`
+					ErrorRecord map[string]any `json:"error_record"`
+				} `json:"jobs"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(output), &raw))
+			for _, job := range raw.Jobs {
+				if job.ID == "third" {
+					require.NotContains(t, job.ErrorRecord, "kind")
+					require.NotContains(t, job.ErrorRecord, "message")
+				}
+			}
 			for _, job := range summary.Jobs {
-				if job.ID == "with-record" {
-					require.Equal(t, &buildkite.FailureSummaryErrorRecord{ID: "tests/unit", App: "test-runner", State: "error"}, job.ErrorRecord)
+				if want, ok := wantRecords[job.ID]; ok {
+					require.Equal(t, want, job.ErrorRecord)
 					require.True(t, job.ErrorTailAvailable)
 					require.Contains(t, job.Next, "get_job_error_tail")
 				} else {

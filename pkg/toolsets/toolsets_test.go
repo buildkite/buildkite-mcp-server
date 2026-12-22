@@ -1385,21 +1385,21 @@ func TestPipelineGitHubWebhookProcessingSelectionAndSchemas(t *testing.T) {
 // either use one of those endings, which the check covers, or be added here
 // after confirming it stays out of request paths.
 var stringArgumentsOutsideRequestPaths = []string{
-	"after", "before", "body", "body_format", "branch", "branch_configuration",
+	"after", "allowed_ip_addresses", "before", "body", "body_format", "branch", "branch_configuration",
 	"cache_ttl", "color", "commit", "configuration", "context", "created_from",
 	"created_to", "creator", "cronline", "default_branch", "description",
-	"detail_level", "emoji", "finished_from", "from", "group_key", "hostname",
+	"detail_level", "emoji", "expires_at", "finished_from", "from", "group_key", "hostname",
 	"include", "key", "label", "labels", "max_timestamp", "message",
 	"min_timestamp", "name", "note", "oidc_policy", "order", "owners", "pattern",
 	"period", "policy", "query", "repository", "repository_url",
 	"retry_agent_affinity", "scope", "scope_name", "sort", "sort_by", "state",
 	"step_key", "style", "tags", "time_period", "to", "value", "version",
-	"visibility", "yaml",
+	"view", "visibility", "yaml",
 	// list_organization_usage puts resource in the request path, but its schema
 	// limits it to a fixed set of values.
 	"resource",
 	// load_skill reads a guide bundled with the server and calls no API.
-	"skill_name",
+	"skill_name", "file",
 	// get_job_error_tail parses url and checks the identifiers it finds.
 	"url",
 }

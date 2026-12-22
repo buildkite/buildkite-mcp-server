@@ -13,7 +13,7 @@
 #   ./bk-tool-audit.sh <session.jsonl>       # a specific transcript
 #   ./bk-tool-audit.sh list                  # list this project's sessions (newest first)
 #   ./bk-tool-audit.sh diff <a.jsonl> <b.jsonl>   # diff tool/param calls between two sessions
-#   ./bk-tool-audit.sh metrics [session.jsonl]    # token totals, cost, tool counts, bk CLI counts, duration
+#   ./bk-tool-audit.sh metrics [session.jsonl]    # token totals, tool counts, bk CLI counts, duration
 #   ./bk-tool-audit.sh struggles [session.jsonl]  # failed tool calls by type + struggle patterns (JSON)
 #   ./bk-tool-audit.sh struggles-markdown <struggles.json>   # render it
 #   ./bk-tool-audit.sh model-retries <raw-stream.jsonl>      # model API retries by status (JSON; claude only)
@@ -30,26 +30,13 @@
 #                jsonl / stream-json — tool calls are tool_use content blocks),
 #                'cursor' (cursor-agent stream-json capture — tool calls are
 #                standalone tool_call started/completed events, and NO token
-#                usage is emitted, so `metrics` reports tokens/cost as null),
+#                usage is emitted, so `metrics` reports tokens as null),
 #                or 'cursor-cloud' (cursor-cloud.sh's SSE capture — each line
 #                is {type, data}; tool calls are tool_call events keyed by
 #                data.callId, and an appended `usage` record carries token
-#                totals from the Cloud Agents API, so `metrics` reports real
-#                tokens — but cost stays null: Cursor pricing is not modeled).
-#
-# Pricing for `metrics` (USD per million tokens) is overridable via env vars;
-# defaults are Claude Opus 4.8 rates:
-#   BK_PRICE_IN=5  BK_PRICE_OUT=25  BK_PRICE_CACHE_5M=6.25
-#   BK_PRICE_CACHE_1H=10  BK_PRICE_CACHE_READ=0.5
+#                totals from the Cloud Agents API).
 #
 set -euo pipefail
-
-# Pricing (USD per 1M tokens) — override via env. Defaults: Claude Opus 4.8.
-BK_PRICE_IN="${BK_PRICE_IN:-5}"
-BK_PRICE_OUT="${BK_PRICE_OUT:-25}"
-BK_PRICE_CACHE_5M="${BK_PRICE_CACHE_5M:-6.25}"
-BK_PRICE_CACHE_1H="${BK_PRICE_CACHE_1H:-10}"
-BK_PRICE_CACHE_READ="${BK_PRICE_CACHE_READ:-0.5}"
 
 TOOL_FILTER=''
 NAMES_ONLY=0
@@ -291,7 +278,7 @@ print_session() {
   fi
 }
 
-# Token totals, cost, tool counts, model mix, and duration for one session.
+# Token totals, tool counts, model mix, and duration for one session.
 # The claude dialect also reports a waiting-time breakdown (the `wait` key):
 # wall-clock spent inside wait_for_build calls and Bash `sleep` polls, computed
 # by pairing each tool_use with its tool_result via the per-line timestamps.
@@ -316,8 +303,7 @@ metrics() {
   # appended `usage` record (Cloud Agents API /usage), duration from the
   # terminal result event, and the model from the agent_meta record ("default"
   # when the entry pinned none — the launch omitted the field and Cursor's
-  # account default applied). est_cost_usd stays null: the BK_PRICE_* table is
-  # Anthropic pricing and does not model Cursor's.
+  # account default applied).
   if [[ "$AGENT" == "cursor-cloud" ]]; then
     echo "# session: $f" >&2
     jq -nr --slurpfile bk_commands "$bk_lookup" "$CURSOR_CLOUD_CALLS_JQ$BK_CLI_JQ"'
@@ -342,8 +328,7 @@ metrics() {
           # SSE events carry no per-event timestamps, so in-tool / waiting time
           # cannot be reconstructed for cloud runs.
           tool_time_seconds: null,
-          wait: null,
-          est_cost_usd: null
+          wait: null
         }
         + bk_cli_summary($tools | map((.args.command? // "") | if type == "string" then bk_cli_invocations else [] end))
     ' "$snap"
@@ -353,9 +338,7 @@ metrics() {
   # cursor-agent's stream-json emits no token usage and no per-event
   # timestamps, so the cursor dialect reports what IS available — message and
   # tool-call counts, the init event's model, and the result event's
-  # duration_ms — with tokens/cost explicitly null (comparisons must not read
-  # them as zero-cost runs). Keys match the claude output where the meaning
-  # matches, so bk-eval-compare.sh diffs stay line-comparable.
+  # duration_ms. Leave tokens null so comparisons show N/A rather than zero.
   if [[ "$AGENT" == "cursor" ]]; then
     echo "# session: $f" >&2
     # Tool names use the same normalization as extract() (mcpToolCall ->
@@ -382,24 +365,15 @@ metrics() {
           # cursor stream-json has no per-event timestamps, so in-tool /
           # waiting time cannot be reconstructed.
           tool_time_seconds: null,
-          wait: null,
-          est_cost_usd: null
+          wait: null
         }
         + bk_cli_summary($bk)
     ' "$snap"
     return
   fi
 
-  local prices
-  prices="$(jq -n \
-    --arg in "$BK_PRICE_IN" --arg out "$BK_PRICE_OUT" \
-    --arg c5 "$BK_PRICE_CACHE_5M" --arg c1h "$BK_PRICE_CACHE_1H" \
-    --arg cr "$BK_PRICE_CACHE_READ" \
-    '{in: ($in|tonumber), out: ($out|tonumber), c5: ($c5|tonumber),
-      c1h: ($c1h|tonumber), cread: ($cr|tonumber)}')"
-
   echo "# session: $f" >&2
-  jq -nr --argjson p "$prices" --slurpfile bk_commands "$bk_lookup" "$BK_CLI_JQ"'
+  jq -nr --slurpfile bk_commands "$bk_lookup" "$BK_CLI_JQ"'
     def n: . // 0;
     def tsec: sub("\\.[0-9]+";"") | fromdateiso8601;
     [inputs] as $all
@@ -432,7 +406,6 @@ metrics() {
     | ($u | map(.cache_creation_input_tokens|n) | add | n) as $ccTotal
     # if the 5m/1h split is absent, attribute all cache-creation to 5m
     | (if ($c5raw + $c1h) == 0 then $ccTotal else $c5raw end) as $c5
-    | (($tin*$p.in + $tout*$p.out + $c5*$p.c5 + $c1h*$p.c1h + $tread*$p.cread) / 1000000) as $cost
     | {
         user_messages: ($all|map(select(.type=="user"))|length),
         assistant_responses: ($resp|length),
@@ -450,8 +423,7 @@ metrics() {
           by_tool: (($waits | group_by(.name)
                      | map({key: .[0].name, value: {calls: length, seconds: (map(.dur) | add)}})
                      | from_entries) // {})
-        },
-        est_cost_usd: (($cost*100|round)/100)
+        }
       }
       + bk_cli_summary($tools | map(select(.name == "Bash") | (.input.command? // "") | if type == "string" then bk_cli_invocations else [] end))
   ' "$snap"

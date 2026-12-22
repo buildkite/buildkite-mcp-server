@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/buildkite/buildkite-mcp-server/pkg/buildkite"
 	buildkiteapi "github.com/buildkite/go-buildkite/v5"
@@ -41,14 +42,41 @@ func queueInsightsMCPClient(t *testing.T, baseURL string) *mcp.ClientSession {
 	return client
 }
 
+func TestQueueInsightsAppResource(t *testing.T) {
+	client := queueInsightsMCPClient(t, "https://api.example.com")
+	tools, err := client.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	for _, tool := range tools.Tools {
+		if tool.Name != "get_cluster_queue_insights" {
+			continue
+		}
+		ui, ok := tool.Meta["ui"].(map[string]any)
+		require.True(t, ok, "the tool must advertise its app to MCP hosts")
+		uri, ok := ui["resourceUri"].(string)
+		require.True(t, ok)
+
+		resource, err := client.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+		require.NoError(t, err)
+		require.Len(t, resource.Contents, 1)
+		require.Equal(t, uri, resource.Contents[0].URI)
+		require.Equal(t, "text/html;profile=mcp-app", resource.Contents[0].MIMEType)
+		require.Contains(t, resource.Contents[0].Text, "<!doctype html>")
+		return
+	}
+	t.Fatal("queue insights tool not listed")
+}
+
 func TestClusterQueueInsightsThroughMCP(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		include    string
 		timePeriod string
+		view       string
 	}{
 		{name: "defaults"},
 		{name: "history", include: "history", timePeriod: "1h"},
+		{name: "activity view", include: "history_comparison", timePeriod: "1h", view: "activity"},
+		{name: "wait times view", include: "history", timePeriod: "1h", view: "wait_times"},
 		{name: "comparison without history", include: "history_comparison", timePeriod: "24h"},
 		{name: "hourly changes without history", include: "hourly_changes"},
 		{name: "history and comparison", include: "history,history_comparison", timePeriod: "7d"},
@@ -79,6 +107,10 @@ func TestClusterQueueInsightsThroughMCP(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
 				assert.Equal(t, http.MethodGet, r.Method)
+				if r.URL.Path == "/v2/organizations/acme/clusters/cluster-id/queues/queue-id" {
+					_, _ = io.WriteString(w, `{"id":"queue-id","key":"linux-builders"}`)
+					return
+				}
 				assert.Equal(t, "/v2/organizations/acme/clusters/cluster-id/queues/queue-id/insights", r.URL.Path)
 				query := url.Values{}
 				if tt.include != "" {
@@ -100,17 +132,83 @@ func TestClusterQueueInsightsThroughMCP(t *testing.T) {
 			if tt.timePeriod != "" {
 				args["time_period"] = tt.timePeriod
 			}
+			if tt.view != "" {
+				args["view"] = tt.view
+			}
 			args["telemetry"] = map[string]any{"context": "The user is investigating queue capacity and waiting jobs by comparing current observations with historical metrics for the same queue."}
 			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_cluster_queue_insights", Arguments: args})
 			require.NoError(t, err)
 			require.False(t, result.IsError)
-			require.Equal(t, int32(1), requests.Load())
+			if strings.Contains(tt.include, "history") {
+				require.Equal(t, map[string]any{"key": "linux-builders"}, result.Meta["buildkite/queue"])
+				require.Equal(t, int32(2), requests.Load())
+			} else {
+				require.NotContains(t, result.Meta, "buildkite/queue")
+				require.Equal(t, int32(1), requests.Load())
+			}
 			require.Len(t, result.Content, 1)
 			text, ok := result.Content[0].(*mcp.TextContent)
 			require.True(t, ok)
 			require.JSONEq(t, string(body), text.Text, "preserve nulls, zeroes, fractional averages, timestamps, coverage and limitations")
 		})
 	}
+}
+
+func TestClusterQueueInsightsWithoutQueueMetadata(t *testing.T) {
+	t.Run("not found", func(t *testing.T) {
+		checkInsightsWithoutMetadata(t, http.NotFound)
+	})
+	t.Run("stalled lookup", func(t *testing.T) {
+		checkInsightsWithoutMetadata(t, func(_ http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		})
+	})
+}
+
+func checkInsightsWithoutMetadata(t *testing.T, lookup http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/insights") {
+			_, _ = io.WriteString(w, queueInsightsResponse)
+			return
+		}
+		lookup(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	client := queueInsightsMCPClient(t, srv.URL)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	result, err := client.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_cluster_queue_insights",
+		Arguments: map[string]any{
+			"org_slug": "acme", "cluster_id": "cluster-id", "queue_id": "queue-id", "include": "history",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.NotContains(t, result.Meta, "buildkite/queue")
+	text, ok := result.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	require.JSONEq(t, queueInsightsResponse, text.Text)
+}
+
+func TestClusterQueueInsightsRejectsUnknownView(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, queueInsightsResponse)
+	}))
+	t.Cleanup(srv.Close)
+	client := queueInsightsMCPClient(t, srv.URL)
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "get_cluster_queue_insights",
+		Arguments: map[string]any{
+			"org_slug": "acme", "cluster_id": "cluster-id", "queue_id": "queue-id", "view": "unknown",
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Zero(t, requests.Load())
 }
 
 func TestClusterQueueInsightsAPIErrorsThroughMCP(t *testing.T) {
@@ -153,7 +251,7 @@ func TestClusterQueueInsightsAPIErrorsThroughMCP(t *testing.T) {
 }
 
 const queueInsightsResponse = `{
-  "resource":{"type":"queue","uuid":"queue-id"},
+  "resource":{"type":"queue","uuid":"queue-id","key":"linux-builders"},
   "current":{
     "agents":{"observed_at":null,"source_high_watermark_at":null,"values":{"connected":0,"busy":null},"limitations":{"missing_publication":true}},
     "jobs":{"observed_at":"2026-11-12T08:30:00.123456Z","source_high_watermark_at":"2026-11-12T08:29:55Z","values":{"scheduled":3,"running":0},"computed":{"awaiting_execution":3,"in_progress":0},"limitations":{}}
@@ -175,7 +273,7 @@ const queueInsightsResponse = `{
     "changes":{
       "counts":{"basis":"last_bucket","agents":{"connected":{"selected":null,"previous":0,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}}},"jobs":{"awaiting_execution":{"selected":null,"previous":1,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"in_progress":{"selected":null,"previous":0,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}}}},
       "job_completions":{"basis":"period_total","total":{"selected":4,"previous":2,"difference":2,"relative_change_percent":100,"limitations":{}},"pass_rate":{"unit":"percent","selected":75,"previous":50,"percentage_point_change":25,"limitations":{}}},
-      "wait_times":{"basis":"last_bucket","unit":"seconds","min":{"selected":null,"previous":1,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"p50":{"selected":null,"previous":2,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"p95":{"selected":null,"previous":4,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"max":{"selected":null,"previous":6,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}}}
+      "wait_times":{"basis":"last_bucket","unit":"seconds","min":{"selected":null,"previous":1,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"mean":{"selected":null,"previous":2.75,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"p50":{"selected":null,"previous":2,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"p75":{"selected":null,"previous":3,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"p90":{"selected":null,"previous":3.5,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"p95":{"selected":null,"previous":4,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}},"max":{"selected":null,"previous":6,"difference":null,"relative_change_percent":null,"limitations":{"selected_value_unavailable":true}}}
     }
   },
   "hourly_changes":{

@@ -64,10 +64,6 @@ func (cfg *ToolsetConfig) enabledTools(registry *toolsets.ToolsetRegistry) []too
 	return tools
 }
 
-func (cfg *ToolsetConfig) jobErrorTailEnabled() bool {
-	return !cfg.MinimumAccess && toolsets.IsToolsetEnabled(withoutToolsets(cfg.EnabledToolsets, cfg.DisabledToolsets), toolsets.ToolsetProgramStatus)
-}
-
 // WithOnUnauthorized registers a callback that fires when the Buildkite API returns a
 // 401. Library consumers use this to invalidate stored tokens and trigger reauth.
 func WithOnUnauthorized(cb func()) ToolsetOption {
@@ -128,7 +124,7 @@ var instructionSections = []instructionSection{
 	{
 		toolsets: []string{toolsets.ToolsetInvestigations},
 		tools:    []string{"get_build_failure_summary"},
-		text:     buildFailureSummaryIntro + " It combines build state, blocking failed and canceled jobs, promised failures from running jobs, soft-failed jobs (listed after blocking failures and canceled jobs), bounded log tails, relevant annotations, and failed tests in one response; jobs that never ran (broken, waiting_failed, blocked_failed, unblocked_failed) fill the remaining max_jobs slots unless include_never_ran_jobs is false. Use the individual build, job, log, annotation, and test tools only when the summary identifies an area that needs deeper inspection.",
+		text:     buildFailureSummaryIntro + " It combines build state, blocking failed and canceled jobs, promised failures from running jobs, soft-failed jobs (listed after blocking failures and canceled jobs), bounded log tails, relevant annotations, and failed tests in one response; jobs stopped by a failed dependency (waiting_failed, blocked_failed, unblocked_failed) fill the remaining max_jobs slots unless include_never_ran_jobs is false. Use the individual build, job, log, annotation, and test tools only when the summary identifies an area that needs deeper inspection.",
 	},
 	{
 		toolsets: []string{toolsets.ToolsetPipelines},
@@ -246,7 +242,6 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 		opt(cfg)
 	}
 
-	deps.FailureSummary.IncludeErrorRecords = cfg.jobErrorTailEnabled()
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "buildkite-mcp-server",
 		Version: version,
@@ -261,6 +256,13 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 
 	log.Info().Str("version", version).Msg("Starting Buildkite MCP server")
 
+	createToolsets := toolsets.CreateBuiltinToolsets
+	if deps.RateLimitClient != nil {
+		createToolsets = toolsets.CreateBuiltinToolsetsWithRateLimit
+	}
+	deps.FailureSummary.UICapabilities = registerTools(s, cfg, createToolsets())
+	deps.FailureSummary.IncludeErrorRecords = deps.FailureSummary.UICapabilities["get_job_error_tail"]
+
 	// Add middleware
 	s.AddReceivingMiddleware(
 		injectLoggerMiddleware(log.Logger),
@@ -268,13 +270,6 @@ func NewMCPServer(version string, deps buildkite.ToolDependencies, opts ...Tools
 		buildkite.InjectDepsMiddleware(deps),
 		unauthorizedMiddleware(cfg.OnUnauthorized),
 	)
-
-	// Register tools
-	createToolsets := toolsets.CreateBuiltinToolsets
-	if deps.RateLimitClient != nil {
-		createToolsets = toolsets.CreateBuiltinToolsetsWithRateLimit
-	}
-	registerTools(s, cfg, createToolsets())
 
 	// Register prompts
 	if !cfg.MinimumAccess {
@@ -312,14 +307,19 @@ func RegisterTools(s *mcp.Server, cfg *ToolsetConfig) {
 	registerTools(s, cfg, toolsets.CreateBuiltinToolsets())
 }
 
-func registerTools(s *mcp.Server, cfg *ToolsetConfig, sets map[string]toolsets.Toolset) {
+func registerTools(s *mcp.Server, cfg *ToolsetConfig, sets map[string]toolsets.Toolset) map[string]bool {
 	registry := toolsets.NewToolsetRegistry()
 	registry.RegisterToolsets(sets)
 
 	enabledTools := cfg.enabledTools(registry)
 
+	capabilities := map[string]bool{"ask_to_fix": true}
 	for _, toolDef := range enabledTools {
 		toolDef.Register(s)
+		switch toolDef.Tool.Name {
+		case "retry_job", "tail_logs", "get_job_error_tail":
+			capabilities[toolDef.Tool.Name] = true
+		}
 	}
 
 	if len(cfg.DisabledToolsets) > 0 {
@@ -375,4 +375,5 @@ func registerTools(s *mcp.Server, cfg *ToolsetConfig, sets map[string]toolsets.T
 		Int("tool_count", len(enabledTools)).
 		Strs("required_scopes", scopes).
 		Msg("Registered tools from toolsets")
+	return capabilities
 }

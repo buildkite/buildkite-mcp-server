@@ -263,7 +263,7 @@ func TestCreateClusterSecret(t *testing.T) {
 	tool, handler, scopes := CreateClusterSecret()
 	require.Equal(t, "create_cluster_secret", tool.Name)
 	require.NotNil(t, tool.Annotations)
-	require.Equal(t, boolPtr(false), tool.Annotations.DestructiveHint)
+	require.Equal(t, new(false), tool.Annotations.DestructiveHint)
 	require.Equal(t, []string{"write_secrets"}, scopes)
 
 	request := createMCPRequest(t, map[string]any{})

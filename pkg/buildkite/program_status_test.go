@@ -29,7 +29,7 @@ func TestGetJobErrorTail(t *testing.T) {
 		gotQuery = r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"record":{"id":"","state":"error","app":"lint"},` +
-			`"records":[{"id":"tests/unit","state":"error","app":"gotest"},{"id":"","state":"error","app":"lint"}],` +
+			`"records":[{"id":"deploy/apply","state":"blocked","app":"terraform","kind":"permission","message":"Approve <plan> for prod"},{"id":"","state":"error","app":"lint"}],` +
 			`"log":{"start_byte":2082,"end_byte":3181,"start":"step","content":"--- FAIL: TestParse\nexpected Vec<u8>, got Vec<u16>\nlint: 2 problems"}}`))
 	})
 
@@ -48,7 +48,9 @@ func TestGetJobErrorTail(t *testing.T) {
 	require.Equal(t, url.Values{"bytes": {"2048"}}, gotQuery)
 
 	text := getTextResult(t, result).Text
-	requireJSONPathEqual(t, text, "tests/unit", "records", 0, "id")
+	requireJSONPathEqual(t, text, "deploy/apply", "records", 0, "id")
+	requireJSONPathEqual(t, text, "permission", "records", 0, "kind")
+	requireJSONPathEqual(t, text, "Approve <plan> for prod", "records", 0, "message")
 	requireJSONPathEqual(t, text, "lint", "record", "app")
 	requireJSONPathEqual(t, text, "step", "log", "start")
 	requireJSONPathEqual(t, text, "--- FAIL: TestParse\nexpected Vec<u8>, got Vec<u16>\nlint: 2 problems", "log", "content")

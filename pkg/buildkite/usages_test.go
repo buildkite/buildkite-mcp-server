@@ -71,7 +71,7 @@ func TestListOrganizationUsageDefaultsToCurrentPeriodAndFirstPage(t *testing.T) 
 	result, _, err := handler(usagesContext(client), createMCPRequest(t, map[string]any{}), ListOrganizationUsageArgs{OrgSlug: "acme", Resource: "active_users"})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
-	require.Equal(t, &UsageListOptions{ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}, gotOpts)
+	require.Equal(t, &UsageListOptions{Page: 1, PerPage: 100}, gotOpts)
 	requireJSONPathEqual(t, getTextResult(t, result).Text, []any{}, "items")
 }
 

@@ -342,6 +342,11 @@ func TestMinimumAccessInstructionsAndPrompts(t *testing.T) {
 	}
 	require.Contains(t, instructions, "only follow steps for tools advertised in this session")
 	require.Equal(t, BuildkiteServerInstructions([]string{"all"}, false, WithMinimumAccess(true)), instructions)
+	resources, err := session.ListResources(ctx, nil)
+	require.NoError(t, err)
+	for _, resource := range resources.Resources {
+		require.NotEqual(t, buildkite.QueueInsightsAppURI, resource.URI)
+	}
 	prompts, err := session.ListPrompts(ctx, nil)
 	require.NoError(t, err)
 	for _, prompt := range prompts.Prompts {
@@ -360,9 +365,9 @@ func TestMinimumAccessInstructionsAndPrompts(t *testing.T) {
 	require.Len(t, guide.Content, 1)
 	text, ok := guide.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
-	require.Contains(t, text.Text, "never call an unavailable tool")
-	require.Contains(t, text.Text, "In minimum-access mode,")
-	require.Contains(t, text.Text, "are unavailable. Skip the log workflow")
+	require.Contains(t, text.Text, "Only call tools that the current session offers")
+	require.Contains(t, text.Text, "In minimum-access mode the failure summary")
+	require.Contains(t, text.Text, "tell the user that log-based diagnosis is not available")
 }
 
 func TestUnauthorizedMiddleware_CallsCallbackOnUnauthorized(t *testing.T) {

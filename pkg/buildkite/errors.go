@@ -58,8 +58,7 @@ func handleBuildkiteError(err error) (*mcp.CallToolResult, any, error) {
 		return utils.NewToolResultError(rateLimitedMessage(rateLimit)), nil, nil
 	}
 
-	var errResp *buildkite.ErrorResponse
-	if errors.As(err, &errResp) {
+	if errResp, ok := errors.AsType[*buildkite.ErrorResponse](err); ok {
 		if errResp.RawBody != nil {
 			return utils.NewToolResultError(string(errResp.RawBody)), nil, nil
 		}

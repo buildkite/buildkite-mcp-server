@@ -353,13 +353,13 @@ type GetJobDiagnosticsArgs struct {
 	ToolInput
 	OrgSlug string `json:"org_slug"`
 	JobID   string `json:"job_id" jsonschema:"Job UUID, available from list_jobs or get_job"`
-	Include string `json:"include,omitempty" jsonschema:"Comma-separated: auto, dependencies, events, insights, guidance. Omit to leave optional reads and guidance off. auto selects evidence based on the job and availability; explicit evidence includes can extend it. guidance adds findings from returned evidence without extra reads. Availability depends on permissions and feature flags."`
+	Include string `json:"include,omitempty" jsonschema:"Comma-separated: auto, dependencies, errors, events, insights, guidance. Omit to skip optional reads and guidance. auto selects evidence based on the job and availability but never requests errors. Add errors explicitly for OSC reports and a log excerpt (requires read_build_logs). events requests recorded job events and, when available, hosted agent lifecycle events. guidance adds findings from returned evidence without extra reads. Availability depends on permissions and feature flags."`
 }
 
 func GetJobDiagnostics() (mcp.Tool, mcp.ToolHandlerFor[GetJobDiagnosticsArgs, any], []string) {
 	return mcp.Tool{
 			Name:        "get_job_diagnostics",
-			Description: "Get diagnostic evidence for a job UUID: lifecycle, timings, retry policy, concurrency and capacity requirements, with optional dependency expansion, recorded events, queue insights and server-provided findings and leads. Read each section's limitations and each finding's evidence, limits and next_check. Empty findings do not establish that the job is healthy. Null means evidence was not obtained, not an empty result. Context is current, not historical; queue insights do not establish why this job waited. Requires the Job Diagnostics feature enabled for the organization.",
+			Description: "Get diagnostic evidence for a job UUID: lifecycle, timings, retry policy, concurrency and capacity requirements, with optional dependency expansion, queue insights and server-provided findings and leads. To investigate a failed command, pass include='errors' for OSC error reports and up to 4 KiB of log output from the last report. For the job Timeline or to investigate hosted agent startup delays or failures, pass include='events'. In events.items, read details.message on entries with type 'hosted_agent' for VM provisioning, concurrency limits and container startup when available. provider_refused is about this job; cluster_last_provider_error is cluster-wide. Read each section's limitations and each finding's evidence, limits and next_check. Empty findings do not establish that the job is healthy. Null means evidence was not obtained, not an empty result. Context is current, not historical; queue insights do not establish why this job waited. Requires the Job Diagnostics feature enabled for the organization.",
 			Annotations: &mcp.ToolAnnotations{
 				Title:        "Get Job Diagnostics",
 				ReadOnlyHint: true,
@@ -414,7 +414,7 @@ func UnblockJob() (mcp.Tool, mcp.ToolHandlerFor[UnblockJobArgs, any], []string) 
 			Description: "Unblock a blocked job in a Buildkite build to allow it to continue execution",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Unblock Job",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args UnblockJobArgs) (*mcp.CallToolResult, any, error) {
@@ -463,7 +463,7 @@ func RetryJob() (mcp.Tool, mcp.ToolHandlerFor[RetryJobArgs, any], []string) {
 			Description: "Retry a specific failed or timed out job in a Buildkite build",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Retry Job",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args RetryJobArgs) (*mcp.CallToolResult, any, error) {
@@ -505,7 +505,7 @@ func CancelJob() (mcp.Tool, mcp.ToolHandlerFor[CancelJobArgs, any], []string) {
 			Description: "Cancel a single command job without canceling the rest of its build; use cancel_build to cancel a whole build. Only command jobs that are scheduled, reserved, assigned, accepted, or running can be canceled. A job that has not started becomes 'canceled'; a running job becomes 'canceling' until its agent stops it. Returns the updated job",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Cancel Job",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CancelJobArgs) (*mcp.CallToolResult, any, error) {
