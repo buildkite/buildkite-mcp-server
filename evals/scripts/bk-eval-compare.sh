@@ -119,12 +119,8 @@ resolve_src() {
 metrics_table() {
     jq -rn --slurpfile b "$1" --slurpfile c "$2" --arg bl "$3" --arg cl "$4" '
         ($b[0] // {}) as $B | ($c[0] // {}) as $C |
-        def rnd(x): ((x*100|round)/100);
-        def sign(x): (rnd(x)) as $y | (if $y > 0 then "+\($y)" elif $y < 0 then "\($y)" else "0" end);
-        # null means "not reported" (cursor runs deliberately emit tokens/cost
-        # as null — cursor-agent provides no usage data): render N/A and skip
-        # the delta rather than coercing to 0, which would read as a free,
-        # zero-token run with a misleading delta.
+        def sign(x): if x > 0 then "+\(x)" else (x | tostring) end;
+        # Missing usage (e.g. cursor-agent tokens) is not zero. Skip the delta.
         def cell(x): if x == null then "N/A" else x end;
         def delta(bv; cv): if bv == null or cv == null then "N/A" else sign(cv - bv) end;
         def r(lbl; bv; cv): "| \(lbl) | \(cell(bv)) | \(cell(cv)) | \(delta(bv; cv)) |";
@@ -162,8 +158,7 @@ metrics_table() {
                                    (if $C.model_api_retries.available? then $C.model_api_retries.retries else null end)),
           r("Assistant responses"; $B.assistant_responses;   $C.assistant_responses),
           r("User messages";       $B.user_messages;         $C.user_messages),
-          r("Duration (min)";      $B.duration_min;          $C.duration_min),
-          r("Est. cost (USD)";     $B.est_cost_usd;          $C.est_cost_usd)
+          r("Duration (min)";      $B.duration_min;          $C.duration_min)
         ] | .[]'
 }
 

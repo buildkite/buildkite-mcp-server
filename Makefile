@@ -32,6 +32,10 @@ run: ## Run the application with stdio
 test: ## Run tests with coverage
 	go test -coverprofile $(COVERAGE_FILE) -covermode atomic -v ./...
 
+.PHONY: test-widget
+test-widget: ## Run failure summary widget tests (requires Node.js)
+	node --test pkg/buildkite/resources/failure-summary.test.mjs
+
 .PHONY: test-coverage
 test-coverage: test ## Run tests and show coverage report
 	go tool cover -html=$(COVERAGE_FILE)
@@ -67,7 +71,7 @@ deps: ## Download and tidy dependencies
 	go mod tidy
 
 .PHONY: check
-check: lint tidy-check fix-check test ## Run all validation checks
+check: lint tidy-check fix-check test test-widget ## Run all validation checks
 
 .PHONY: all
 all: clean deps check build ## Run full build pipeline

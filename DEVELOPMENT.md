@@ -185,7 +185,7 @@ Standard HAR viewers (Chrome DevTools, [HAR Analyzer](https://toolbox.googleapps
 
 - **Full-file rewrite on every request.** Each API call re-marshals and rewrites the entire HAR file. This is fine for typical eval sessions (tens to low hundreds of calls) but will slow down recording for very large sessions. A future improvement would be to append a JSON line and only rewrite on close.
 
-- **Job log blob storage is not captured.** Recording intercepts HTTP calls made through the Buildkite API client transport only. Job log fetches that go through `BKLOG_CACHE_URL` (the gocloud blob storage path) use a separate HTTP client and will not appear in the HAR. Evals that exercise log tools with caching enabled may therefore behave differently between record and replay — the log fetch will succeed during recording (real network) but fail during replay (no entry in the HAR). Disable the cache (`BKLOG_CACHE_URL` unset) when recording sessions intended for log-tool evals.
+- **Cached job logs are not downloaded again.** Job log downloads go through the Buildkite API client and are recorded, but the server keeps logs in a cache (`BKLOG_CACHE_URL`, or `~/.bklog` when unset) and reuses a finished job's log without downloading it. A HAR recorded with a warm cache therefore lacks those log bodies, and replay with an empty cache fails to fetch them. Point `BKLOG_CACHE_URL` at an empty directory, such as `file:///tmp/bklog-record`, when recording sessions intended for log-tool evals, and at another empty directory when replaying them.
 
 - **Transport errors are not recorded.** Only requests that receive an HTTP response are written to the HAR. If the underlying transport returns an error (connection refused, timeout, DNS failure), the call is not captured and the error is returned to the caller as normal. Replay cannot reproduce those failure modes.
 
@@ -233,6 +233,33 @@ development.
 
 The Buildkite pipeline publishes images to GitHub Container Registry and Docker
 Hub, then adds binaries to the GitHub release.
+
+### Publishing MCP Registry metadata
+
+Once GoReleaser succeeds, the Buildkite release pipeline dispatches the
+**Publish to the MCP Registry** GitHub Actions workflow with the released version.
+The workflow reads the unversioned `server.template.json` from the default
+branch, checks the exact Docker Hub tag, and generates a `server.json` with
+the released version and image tag. It validates and publishes the generated
+file using GitHub OIDC. No per-release edits or separate Registry credentials
+in Buildkite are needed. GoReleaser sets the ownership label that the
+Registry checks on the image.
+
+For a transient failure, rerun the GitHub workflow, not the image release. If
+Buildkite could not queue the workflow or an already-published image needs a
+Registry entry, dispatch it separately using GitHub credentials with repository
+Contents write permission. Replace the example version with the publicly
+available Docker Hub tag (without `v`):
+
+```bash
+gh api repos/buildkite/buildkite-mcp-server/dispatches \
+  -f event_type=mcp-image-released -f 'client_payload[version]=1.37.0'
+```
+
+Check the [official listing](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.buildkite%2Fbuildkite-mcp-server/versions/latest)
+for the new version, both hosted URLs, and the pinned OCI image. Published
+Registry versions are immutable; if the requested version already exists, check
+its listing before retrying.
 
 ### Manual GitHub Container Registry release
 

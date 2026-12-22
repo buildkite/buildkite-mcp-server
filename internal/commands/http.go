@@ -33,8 +33,10 @@ func (c *HTTPCmd) Run(ctx context.Context, globals *Globals) error {
 		PipelinesClient:             globals.Client.Pipelines,
 		PipelineSchedulesClient:     globals.Client.PipelineSchedules,
 		ClustersClient:              globals.Client.Clusters,
+		ClusterTokensClient:         globals.Client.ClusterTokens,
 		ClusterSecretsClient:        globals.Client.ClusterSecrets,
 		CacheRegistriesClient:       globals.Client.CacheRegistries,
+		PackageRegistriesClient:     globals.Client.PackageRegistriesService,
 		ClusterQueuesClient:         globals.Client.ClusterQueues,
 		AgentsClient:                globals.Client.Agents,
 		ArtifactsClient:             &buildkite.BuildkiteClientAdapter{Client: globals.Client, HTTPClient: globals.HTTPClient},
@@ -48,6 +50,7 @@ func (c *HTTPCmd) Run(ctx context.Context, globals *Globals) error {
 		TestRunsClient:              globals.Client.TestRuns,
 		TestSuitesClient:            globals.Client.TestSuites,
 		TestWorkflowsClient:         globals.Client.TestWorkflows,
+		TestPoolsClient:             globals.Client.TestPools,
 		TestExecutionsClient:        globals.Client.TestRuns,
 		ExecutionTraceClient:        globals.Client.Executions,
 		SlowestExecutionsClient:     globals.Client.Executions,
@@ -55,6 +58,8 @@ func (c *HTTPCmd) Run(ctx context.Context, globals *Globals) error {
 		TestsClient:                 globals.Client.Tests,
 		BuildTestsClient:            globals.Client.BuildTests,
 		BuildkiteLogsClient:         globals.BuildkiteLogsClient,
+		UsagesClient:                &buildkite.BuildkiteClientAdapter{Client: globals.Client, HTTPClient: globals.HTTPClient},
+		ProgramStatusClient:         &buildkite.BuildkiteClientAdapter{Client: globals.Client, HTTPClient: globals.HTTPClient},
 		FailureSummary:              globals.FailureSummary,
 	}
 

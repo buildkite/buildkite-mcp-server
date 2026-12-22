@@ -20,7 +20,7 @@ func TestBuildkiteServerInstructions(t *testing.T) {
 		startHere        = "Start here:"
 		skillDiscovery   = "Skill discovery:"
 		authorization    = "Authorization:"
-		invalidToken     = "A 401 response means the token is invalid, expired, or revoked" //nolint:gosec // documentation assertion, not a credential
+		invalidToken     = "A 401 response means authentication failed for that request" //nolint:gosec // documentation assertion, not a credential
 		forbiddenAccess  = "A 403 response means the credentials were accepted but access was denied"
 		buildNumber      = "build_number is a sequential"
 		jobStateBroken   = `Job state "broken"`
@@ -44,15 +44,28 @@ func TestBuildkiteServerInstructions(t *testing.T) {
 		notWant  []string
 	}{
 		{
-			name:    "all toolsets includes every section",
+			name:    "all excludes opt-in directions",
 			enabled: []string{"all"},
-			want:    append(append([]string{}, always...), startHere, skillDiscovery, failureSummary, softFailures, jobStateBroken, jobOutputLinks, buildSelection, dynamicUploads, logInvestigation, annotationScope),
+			want:    append(append([]string{}, always...), startHere, skillDiscovery, "Build failure investigation: start with get_build_failure_summary.", softFailures, jobStateBroken, jobOutputLinks, buildSelection, dynamicUploads, logInvestigation, annotationScope),
+			notWant: []string{"get_job_error_tail", "for a whole build, start"},
+		},
+		{
+			name:    "opt-in guidance separates job and build failures",
+			enabled: []string{"all", "program_status"},
+			want:    []string{"Job failure investigation: for a specific job or step (a browser URL, sid, or job ID), start with get_job_error_tail.", "Build failure investigation: for a whole build, start with get_build_failure_summary."},
+			notWant: []string{"Build failure investigation: start with get_build_failure_summary."},
 		},
 		{
 			name:    "builds alone",
 			enabled: []string{"builds"},
 			want:    append(append([]string{}, always...), softFailures, jobStateBroken, jobOutputLinks, buildSelection, dynamicUploads, jobConcurrency, "an empty list does not establish that there are no blockers", "without reading further to replace omitted jobs", "Preserve jobs_ahead items, order, scope, and notice", "preserves UI behavior"),
-			notWant: []string{startHere, skillDiscovery, failureSummary, logInvestigation, annotationScope},
+			notWant: []string{startHere, skillDiscovery, failureSummary, logInvestigation, annotationScope, "Scheduler pools:"},
+		},
+		{
+			name:    "tests alone explains scheduler discovery without assuming build tools",
+			enabled: []string{"tests"},
+			want:    []string{"Scheduler pools:", "when those tools are advertised; otherwise ask", "read_test_pool, not read_suites", "observed_at", "Neither drained nor zero active leases"},
+			notWant: []string{buildSelection, logInvestigation},
 		},
 		{
 			name:    "retries alone",
@@ -110,7 +123,7 @@ func TestBuildkiteServerInstructions(t *testing.T) {
 }
 
 func TestRetryToolsetRegistration(t *testing.T) {
-	inspection := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency"}
+	inspection := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics"}
 	logs := []string{"search_logs", "tail_logs", "read_logs"}
 	readTools := append(append([]string{}, inspection...), logs...)
 	for _, tt := range []struct {
@@ -163,7 +176,7 @@ func TestToolsetOverlapWarning(t *testing.T) {
 	}{
 		{name: "shared tools excluded", enabled: []string{"retries"}, disabled: []string{"logs"}, removed: []string{"read_logs", "search_logs", "tail_logs"}},
 		{name: "all toolsets", enabled: []string{"all"}, disabled: []string{"logs"}, removed: []string{"read_logs", "search_logs", "tail_logs"}},
-		{name: "read-only", enabled: []string{"logs", "builds"}, disabled: []string{"retries"}, readOnly: true, removed: []string{"get_build", "get_job", "get_job_concurrency", "list_builds", "list_jobs", "read_logs", "search_logs", "tail_logs", "wait_for_build"}},
+		{name: "read-only", enabled: []string{"logs", "builds"}, disabled: []string{"retries"}, readOnly: true, removed: []string{"get_build", "get_job", "get_job_concurrency", "get_job_diagnostics", "list_builds", "list_jobs", "read_logs", "search_logs", "tail_logs", "wait_for_build"}},
 		{name: "duplicate selections", enabled: []string{"retries", "retries", "logs"}, disabled: []string{"logs", "logs"}, removed: []string{"read_logs", "search_logs", "tail_logs"}},
 		{name: "HTTP override", enabled: []string{"user"}, disabled: []string{"logs"}, header: "retries,logs", removed: []string{"read_logs", "search_logs", "tail_logs"}},
 		{name: "minimum access and disabled logs", enabled: []string{"retries"}, disabled: []string{"logs"}, readOnly: true, minimum: true, removed: []string{"read_logs", "search_logs", "tail_logs"}},
@@ -186,7 +199,7 @@ func TestToolsetOverlapWarning(t *testing.T) {
 			} else {
 				srv := NewMCPServer("test", buildkite.ToolDependencies{}, WithToolsets(tt.enabled...), WithDisabledToolsets(tt.disabled...), WithReadOnly(tt.readOnly), WithMinimumAccess(tt.minimum))
 				if tt.minimum {
-					require.ElementsMatch(t, []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency"}, listToolNames(t, srv))
+					require.ElementsMatch(t, []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics"}, listToolNames(t, srv))
 				}
 			}
 
@@ -257,7 +270,7 @@ func TestMinimumAccessWarning(t *testing.T) {
 }
 
 func TestMinimumAccessRegistration(t *testing.T) {
-	inspection := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency"}
+	inspection := []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics"}
 	all := append(append([]string{}, inspection...),
 		"get_build_test_engine_runs", "list_step_uploads", "get_step_upload",
 		"get_pipeline", "list_pipelines", "validate_pipeline", "list_pipeline_schedules", "get_pipeline_schedule", "get_pipeline_github_webhook_processing",
@@ -296,7 +309,7 @@ func TestMinimumAccessInstructionsAndPrompts(t *testing.T) {
 	t.Cleanup(func() { _ = session.Close() })
 
 	instructions := session.InitializeResult().Instructions
-	for _, text := range []string{"user_token_organization", "get_build_failure_summary", "compare_builds", "search_logs", "Log investigation order:", "Annotation scope:"} {
+	for _, text := range []string{"user_token_organization", "get_build_failure_summary", "compare_builds", "search_logs", "Log investigation order:", "Annotation scope:", "Scheduler pools:"} {
 		require.NotContains(t, instructions, text)
 	}
 	for _, text := range []string{"Skill discovery:", "Pipeline authoring:", "Build selection after a push:"} {
@@ -304,6 +317,11 @@ func TestMinimumAccessInstructionsAndPrompts(t *testing.T) {
 	}
 	require.Contains(t, instructions, "only follow steps for tools advertised in this session")
 	require.Equal(t, BuildkiteServerInstructions([]string{"all"}, false, WithMinimumAccess(true)), instructions)
+	resources, err := session.ListResources(ctx, nil)
+	require.NoError(t, err)
+	for _, resource := range resources.Resources {
+		require.NotEqual(t, buildkite.QueueInsightsAppURI, resource.URI)
+	}
 	prompts, err := session.ListPrompts(ctx, nil)
 	require.NoError(t, err)
 	for _, prompt := range prompts.Prompts {
@@ -322,9 +340,9 @@ func TestMinimumAccessInstructionsAndPrompts(t *testing.T) {
 	require.Len(t, guide.Content, 1)
 	text, ok := guide.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
-	require.Contains(t, text.Text, "never call an unavailable tool")
-	require.Contains(t, text.Text, "In minimum-access mode,")
-	require.Contains(t, text.Text, "are unavailable. Skip the log workflow")
+	require.Contains(t, text.Text, "Only call tools that the current session offers")
+	require.Contains(t, text.Text, "In minimum-access mode the failure summary")
+	require.Contains(t, text.Text, "tell the user that log-based diagnosis is not available")
 }
 
 func TestUnauthorizedMiddleware_CallsCallbackOnUnauthorized(t *testing.T) {

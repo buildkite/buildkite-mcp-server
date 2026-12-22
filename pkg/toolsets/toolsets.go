@@ -1,6 +1,7 @@
 package toolsets
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -135,11 +136,13 @@ func (tr *ToolsetRegistry) List() []string {
 	return names
 }
 
-// expandAllToolsets replaces the "all" sentinel with the full list of
-// registered toolset names; otherwise returns enabled unchanged.
+// expandAllToolsets replaces the "all" sentinel with every registered toolset
+// except the opt-in ones, keeping any opt-in toolset that is also named.
 func (tr *ToolsetRegistry) expandAllToolsets(enabled []string) []string {
 	if slices.Contains(enabled, ToolsetAll) {
-		return tr.List()
+		return slices.DeleteFunc(tr.List(), func(name string) bool {
+			return slices.Contains(OptInToolsets, name) && !slices.Contains(enabled, name)
+		})
 	}
 	return enabled
 }
@@ -152,6 +155,10 @@ func (tr *ToolsetRegistry) GetEnabledTools(enabledToolsets []string, readOnlyMod
 // GetEnabledToolsWithExclusions excludes every tool belonging to disabled
 // toolsets, even when another enabled toolset contains the same tool.
 func (tr *ToolsetRegistry) GetEnabledToolsWithExclusions(enabledToolsets []string, readOnlyMode bool, disabledToolsets []string) []ToolDefinition {
+	// Disabling all also disables opt-in toolsets, which expanding it leaves out.
+	if slices.Contains(disabledToolsets, ToolsetAll) {
+		return nil
+	}
 	blocked := make(map[string]bool)
 	for _, tool := range tr.GetToolsForToolsets(tr.expandAllToolsets(disabledToolsets), false) {
 		blocked[tool.Tool.Name] = true
@@ -246,6 +253,7 @@ const (
 	ToolsetClusters              = "clusters"
 	ToolsetClusterSecrets        = "cluster_secrets"
 	ToolsetCacheRegistries       = "cache_registries"
+	ToolsetPackages              = "packages"
 	ToolsetAgents                = "agents"
 	ToolsetPipelines             = "pipelines"
 	ToolsetBuilds                = "builds"
@@ -257,6 +265,8 @@ const (
 	ToolsetInvestigations        = "investigations"
 	ToolsetUser                  = "user"
 	ToolsetRepositoryConnections = "repository_connections"
+	ToolsetUsage                 = "usage"
+	ToolsetProgramStatus         = "program_status"
 	ToolsetSkills                = "skills"
 )
 
@@ -265,6 +275,7 @@ var ValidToolsets = []string{
 	ToolsetClusters,
 	ToolsetClusterSecrets,
 	ToolsetCacheRegistries,
+	ToolsetPackages,
 	ToolsetAgents,
 	ToolsetPipelines,
 	ToolsetBuilds,
@@ -276,7 +287,23 @@ var ValidToolsets = []string{
 	ToolsetInvestigations,
 	ToolsetUser,
 	ToolsetRepositoryConnections,
+	ToolsetUsage,
+	ToolsetProgramStatus,
 	ToolsetSkills,
+}
+
+// OptInToolsets are left out of ToolsetAll and must be named to be enabled,
+// such as toolsets whose API is only enabled for some organizations.
+var OptInToolsets = []string{
+	ToolsetProgramStatus,
+}
+
+// AllToolsets returns the toolsets ToolsetAll enables: every valid toolset
+// except ToolsetAll itself and the opt-in toolsets.
+func AllToolsets() []string {
+	return slices.DeleteFunc(slices.Clone(ValidToolsets), func(name string) bool {
+		return name == ToolsetAll || slices.Contains(OptInToolsets, name)
+	})
 }
 
 // IsValidToolset checks if a toolset name is valid
@@ -285,9 +312,9 @@ func IsValidToolset(name string) bool {
 }
 
 // IsToolsetEnabled reports whether name is enabled, treating ToolsetAll as a
-// wildcard that enables every toolset.
+// wildcard that enables every toolset except the opt-in ones.
 func IsToolsetEnabled(enabled []string, name string) bool {
-	return slices.Contains(enabled, ToolsetAll) || slices.Contains(enabled, name)
+	return slices.Contains(enabled, name) || (slices.Contains(enabled, ToolsetAll) && slices.Contains(AllToolsets(), name))
 }
 
 // ValidateToolsets checks if all toolset names are valid
@@ -333,10 +360,33 @@ func newToolDef[In, Out any](toolFunc func() (mcp.Tool, mcp.ToolHandlerFor[In, O
 	return ToolDefinition{
 		Tool: tool,
 		Register: func(s *mcp.Server) {
-			mcp.AddTool(s, &tool, handler)
+			// Every server registers its tools here, so this check covers them all.
+			mcp.AddTool(s, &tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+				if errResult := buildkite.ValidatePathIdentifierArguments(req.Params.Arguments, inputSchema.Required); errResult != nil {
+					var zero Out
+					return errResult, zero, nil
+				}
+				return handler(ctx, req, in)
+			})
 		},
 		RequiredScopes: scopes,
 	}
+}
+
+// withApp registers the HTML resource only on servers that enable this tool.
+func (td ToolDefinition) withApp(uri, name, html string) ToolDefinition {
+	register := td.Register
+	td.Register = func(s *mcp.Server) {
+		register(s)
+		const mime = "text/html;profile=mcp-app"
+		s.AddResource(&mcp.Resource{URI: uri, Name: name, MIMEType: mime}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+				URI: uri, MIMEType: mime, Text: html,
+				Meta: mcp.Meta{"ui": map[string]any{"csp": map[string]any{}, "prefersBorder": true}},
+			}}}, nil
+		})
+	}
+	return td
 }
 
 // CreateBuiltinToolsets creates the default toolsets with all available tools.
@@ -345,13 +395,18 @@ func CreateBuiltinToolsets() map[string]Toolset {
 	return map[string]Toolset{
 		ToolsetClusters: {
 			Name:        "Cluster Management",
-			Description: "Tools for managing Buildkite clusters and cluster queues",
+			Description: "Tools for managing Buildkite clusters, cluster queues, and agent tokens",
 			Tools: []ToolDefinition{
 				newToolDef(buildkite.GetCluster),
 				newToolDef(buildkite.ListClusters),
 				newToolDef(buildkite.CreateCluster),
 				newToolDef(buildkite.UpdateCluster),
+				newToolDef(buildkite.ListClusterTokens),
+				newToolDef(buildkite.GetClusterToken),
+				newToolDef(buildkite.CreateClusterToken),
+				newToolDef(buildkite.UpdateClusterToken),
 				newToolDef(buildkite.GetClusterQueue),
+				newToolDef(buildkite.GetClusterQueueInsights).withApp(buildkite.QueueInsightsAppURI, "Queue Insights", buildkite.QueueInsightsHTML),
 				newToolDef(buildkite.ListClusterQueues),
 				newToolDef(buildkite.ListClusterQueueRecommendations),
 				newToolDef(buildkite.CreateClusterQueue),
@@ -367,6 +422,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.GetClusterSecret),
 				newToolDef(buildkite.ListClusterSecrets),
 				newToolDef(buildkite.CreateClusterSecret),
+				newToolDef(buildkite.UpdateClusterSecret),
 			},
 		},
 		ToolsetCacheRegistries: {
@@ -378,6 +434,13 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.CreateCacheRegistry),
 				newToolDef(buildkite.UpdateCacheRegistry),
 				newToolDef(buildkite.SetDefaultCacheRegistry),
+			},
+		},
+		ToolsetPackages: {
+			Name:        "Package Registry Management",
+			Description: "Tools for managing Buildkite Packages registries",
+			Tools: []ToolDefinition{
+				newToolDef(buildkite.UpdatePackageRegistry),
 			},
 		},
 		ToolsetAgents: {
@@ -423,6 +486,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.ListJobs),
 				newToolDef(buildkite.GetJob),
 				newToolDef(buildkite.GetJobConcurrency),
+				newToolDef(buildkite.GetJobDiagnostics),
 				newToolDef(buildkite.UnblockJob),
 				newToolDef(buildkite.RetryJob),
 				newToolDef(buildkite.RetryFailedJobs),
@@ -440,6 +504,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.ListJobs),
 				newToolDef(buildkite.GetJob),
 				newToolDef(buildkite.GetJobConcurrency),
+				newToolDef(buildkite.GetJobDiagnostics),
 				newToolDef(buildkite.SearchLogs),
 				newToolDef(buildkite.TailLogs),
 				newToolDef(buildkite.ReadLogs),
@@ -475,6 +540,9 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.ListTestSuitesForPipeline),
 				newToolDef(buildkite.ListTestWorkflows),
 				newToolDef(buildkite.GetTestWorkflow),
+				newToolDef(buildkite.ListTestPools),
+				newToolDef(buildkite.GetTestPool),
+				newToolDef(buildkite.GetTestPoolMetrics),
 			},
 		},
 		ToolsetLogs: {
@@ -498,7 +566,7 @@ func CreateBuiltinToolsets() map[string]Toolset {
 			Name:        "Build Investigations",
 			Description: "Cross-domain tools for diagnosing failures and comparing builds",
 			Tools: []ToolDefinition{
-				newToolDef(buildkite.GetBuildFailureSummary),
+				newToolDef(buildkite.GetBuildFailureSummary).withApp(buildkite.FailureSummaryAppURI, "Build Failure Summary", buildkite.FailureSummaryHTML),
 				newToolDef(buildkite.CompareBuilds),
 			},
 		},
@@ -517,6 +585,20 @@ func CreateBuiltinToolsets() map[string]Toolset {
 			Tools: []ToolDefinition{
 				newToolDef(buildkite.ListRepositoryConnections),
 				newToolDef(buildkite.GetRepositoryConnection),
+			},
+		},
+		ToolsetUsage: {
+			Name:        "Organization Usage",
+			Description: "Tools for reading an organization's raw daily usage",
+			Tools: []ToolDefinition{
+				newToolDef(buildkite.ListOrganizationUsage),
+			},
+		},
+		ToolsetProgramStatus: {
+			Name:        "Program Status",
+			Description: "Tools for reading where a job failed from the program status reports in its log",
+			Tools: []ToolDefinition{
+				newToolDef(buildkite.GetJobErrorTail),
 			},
 		},
 		ToolsetSkills: {

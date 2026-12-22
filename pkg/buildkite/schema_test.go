@@ -72,6 +72,18 @@ func TestListBuildsArgsSchema(t *testing.T) {
 	require.Empty(t, s.Properties["org_slug"].Description)
 }
 
+func TestGetClusterQueueInsightsArgsSchema(t *testing.T) {
+	s := schemaFor[GetClusterQueueInsightsArgs](t)
+	require.Equal(t, []string{"cluster_id", "org_slug", "queue_id"}, sortedToolRequired(t, s))
+	require.Contains(t, s.Properties["include"].Description, "history_comparison")
+	require.Contains(t, s.Properties["include"].Description, "independently")
+	require.Contains(t, s.Properties["time_period"].Description, "1h")
+	require.Contains(t, s.Properties["time_period"].Description, "24h")
+	require.Contains(t, s.Properties["time_period"].Description, "7d")
+	require.Contains(t, s.Properties["time_period"].Description, "Requires history or history_comparison")
+	require.Contains(t, s.Properties["time_period"].Description, "does not affect hourly_changes")
+}
+
 func TestGetBuildArgsSchema(t *testing.T) {
 	req := sortedRequired[GetBuildArgs](t)
 	require.Equal(t, []string{"build_number", "org_slug", "pipeline_slug"}, req)
@@ -229,6 +241,15 @@ func TestRepositoryConnectionArgsSchemas(t *testing.T) {
 	require.Equal(t, []string{"connection_id", "org_slug"}, sortedRequired[GetRepositoryConnectionArgs](t))
 }
 
+func TestListOrganizationUsageArgsSchema(t *testing.T) {
+	tool, _, _ := ListOrganizationUsage()
+	s := tool.InputSchema.(*jsonschema.Schema)
+	require.Equal(t, []string{"org_slug", "resource"}, sortedToolRequired(t, s))
+	require.Len(t, s.Properties["resource"].Enum, 17)
+	require.Contains(t, s.Properties["resource"].Enum, "managed_tests")
+	require.InDelta(t, 500, *s.Properties["per_page"].Maximum, 0)
+}
+
 func TestCreateBuildArgsSchema(t *testing.T) {
 	req := sortedRequired[CreateBuildArgs](t)
 	require.Equal(t, []string{"branch", "commit", "message", "org_slug", "pipeline_slug"}, req)
@@ -283,9 +304,9 @@ func TestSearchLogsParamsSchema(t *testing.T) {
 		"force_refresh":  "Bypass cached log data",
 		"pattern":        "Go regular expression",
 		"context":        "Lines before and after each match; overrides before_context and after_context when nonzero",
-		"before_context": "Lines before each match; ignored when context is nonzero",
-		"after_context":  "Lines after each match; ignored when context is nonzero",
-		"reverse":        "Search from the end of the log",
+		"before_context": "Earlier lines in the log before each match, even with reverse; ignored when context is nonzero",
+		"after_context":  "Later lines in the log after each match, even with reverse; ignored when context is nonzero",
+		"reverse":        "Return matches last to first, applying limit in that order; context lines stay in file order",
 		"seek_start":     "Zero-based starting row; 0 uses the default (log end when reverse)",
 		"limit":          "Maximum matches to return; 0 returns all",
 	}
@@ -467,6 +488,17 @@ func TestGetJobConcurrencyArgsSchema(t *testing.T) {
 	require.Len(t, s.Properties, 3, "only org, job UUID and optional telemetry; no pagination or group membership controls")
 }
 
+func TestGetJobDiagnosticsArgsSchema(t *testing.T) {
+	s := schemaFor[GetJobDiagnosticsArgs](t)
+	require.Equal(t, []string{"job_id", "org_slug"}, sortedToolRequired(t, s))
+	require.Contains(t, s.Properties["job_id"].Description, "UUID")
+	require.Equal(t, "string", s.Properties["include"].Type)
+	for _, value := range []string{"auto", "dependencies", "errors", "events", "insights", "guidance"} {
+		require.Contains(t, s.Properties["include"].Description, value)
+	}
+	require.Len(t, s.Properties, 4, "only org, job UUID, includes and optional telemetry")
+}
+
 func TestListJobsArgsSchemaOptionalFields(t *testing.T) {
 	s := schemaFor[ListJobsArgs](t)
 	req := sortedToolRequired(t, s)
@@ -490,6 +522,32 @@ func TestListClustersArgsSchema(t *testing.T) {
 func TestGetClusterArgsSchema(t *testing.T) {
 	req := sortedRequired[GetClusterArgs](t)
 	require.Equal(t, []string{"cluster_id", "org_slug"}, req)
+}
+
+func TestClusterTokenArgsSchema(t *testing.T) {
+	require.Equal(t, []string{"cluster_id", "org_slug"}, sortedRequired[ListClusterTokensArgs](t))
+	require.Equal(t, []string{"cluster_id", "org_slug", "token_id"}, sortedRequired[GetClusterTokenArgs](t))
+	createTool, _, _ := CreateClusterToken()
+	updateTool, _, _ := UpdateClusterToken()
+	create := createTool.InputSchema.(*jsonschema.Schema)
+	update := updateTool.InputSchema.(*jsonschema.Schema)
+	require.Equal(t, []string{"cluster_id", "description", "org_slug"}, sortedToolRequired(t, create))
+	require.Equal(t, []string{"cluster_id", "org_slug", "token_id"}, sortedToolRequired(t, update))
+	for _, schema := range []*jsonschema.Schema{create, update} {
+		for _, field := range []string{"permissions", "allowed_queue_ids"} {
+			require.Equal(t, []string{"array"}, schema.Properties[field].Types)
+			require.Equal(t, "string", schema.Properties[field].Items.Type)
+			require.NotContains(t, schema.Required, field)
+		}
+		require.Equal(t, []string{"boolean"}, schema.Properties["allow_all_queues"].Types)
+		require.NotContains(t, schema.Required, "allow_all_queues")
+		require.Contains(t, schema.Properties["permissions"].Description, "[] grants no actions")
+	}
+	require.Contains(t, create.Properties["permissions"].Description, "defaults to full")
+	require.Contains(t, update.Properties["permissions"].Description, "preserves permissions")
+	require.Contains(t, update.Properties["allowed_queue_ids"].Description, "without changing allow_all_queues")
+	require.Contains(t, create.Properties, "expires_at")
+	require.NotContains(t, update.Properties, "expires_at")
 }
 
 func TestListClusterSecretsArgsSchema(t *testing.T) {
@@ -566,6 +624,19 @@ func TestListSkillsArgsSchema(t *testing.T) {
 }
 
 func TestLoadSkillArgsSchema(t *testing.T) {
-	req := sortedRequired[LoadSkillArgs](t)
-	require.Equal(t, []string{"skill_name"}, req)
+	s := schemaFor[LoadSkillArgs](t)
+	require.Equal(t, []string{"skill_name"}, sortedToolRequired(t, s))
+	require.Contains(t, s.Properties, "file")
+}
+
+func TestTestPoolArgsSchema(t *testing.T) {
+	s := schemaFor[ListTestPoolsArgs](t)
+	require.Equal(t, []string{"build_uuid", "org_slug", "pipeline_uuid"}, sortedToolRequired(t, s))
+	require.NotContains(t, s.Properties, "page", "scheduler pagination uses opaque cursors")
+	require.Contains(t, s.Properties["build_uuid"].Description, "not the sequential build number")
+	require.Contains(t, s.Properties["pipeline_uuid"].Description, "not its slug")
+	for _, cursor := range []string{"after", "before"} {
+		require.Contains(t, s.Properties[cursor].Description, "mutually exclusive")
+	}
+	require.Equal(t, []string{"build_uuid", "org_slug", "pool_uuid"}, sortedRequired[GetTestPoolArgs](t))
 }

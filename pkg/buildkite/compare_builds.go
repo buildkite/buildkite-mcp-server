@@ -84,7 +84,7 @@ func comparisonJob(job buildkite.Job, build BuildSummary) *ComparisonJob {
 		webURL = fmt.Sprintf("%s/list?sid=%s&tab=output", build.WebURL, job.Step.ID)
 	}
 	return &ComparisonJob{
-		ID: job.ID, Name: job.Name, State: job.State, SoftFailed: job.SoftFailed,
+		ID: job.ID, Name: jobDisplayName(job), State: job.State, SoftFailed: job.SoftFailed,
 		ExitStatus: job.ExitStatus, SignalReason: job.SignalReason, RetriesCount: job.RetriesCount,
 		WebURL:            webURL,
 		ExecutionSeconds:  comparisonDuration(job.StartedAt, job.FinishedAt),
@@ -98,10 +98,11 @@ func comparisonJob(job buildkite.Job, build BuildSummary) *ComparisonJob {
 func comparisonIdentity(job buildkite.Job) string {
 	method, identifier, group := "step_key", job.StepKey, ""
 	if identifier == "" {
-		if strings.TrimSpace(job.Name) == "" {
+		name := jobDisplayName(job)
+		if strings.TrimSpace(name) == "" {
 			return ""
 		}
-		method, identifier, group = "name_fallback", job.Name, job.GroupKey
+		method, identifier, group = "name_fallback", name, job.GroupKey
 	}
 	identity, err := json.Marshal([]any{method, identifier, group, job.Type, job.Matrix, job.ParallelGroupIndex, job.ParallelGroupTotal})
 	if err != nil {
@@ -273,7 +274,7 @@ func CompareBuilds() (mcp.Tool, mcp.ToolHandlerFor[CompareBuildsArgs, any], []st
 				return utils.NewToolResultError("Build numbers must be positive integers, not UUIDs or URLs"), nil, nil
 			}
 		}
-		options := &buildkite.BuildGetOptions{BuildsListOptions: buildkite.BuildsListOptions{ExcludeJobs: true, ExcludePipeline: true}}
+		options := &buildkite.BuildGetOptions{ExcludeJobs: true, ExcludePipeline: true}
 		target, _, err := deps.BuildsClient.Get(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, options)
 		if err != nil {
 			return handleBuildkiteError(err)
@@ -288,7 +289,7 @@ func CompareBuilds() (mcp.Tool, mcp.ToolHandlerFor[CompareBuildsArgs, any], []st
 			}
 			listOptions := &buildkite.BuildsListOptions{Branch: []string{target.Branch}, State: []string{"passed"},
 				CreatedTo: target.CreatedAt.Time, ExcludeJobs: true, ExcludePipeline: true,
-				ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
+				Page: 1, PerPage: 100}
 			for page := 0; page < 5 && baselineNumber == ""; page++ {
 				builds, response, listErr := deps.BuildsClient.ListByPipeline(ctx, args.OrgSlug, args.PipelineSlug, listOptions)
 				if listErr != nil {
