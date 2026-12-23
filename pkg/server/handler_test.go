@@ -193,6 +193,18 @@ func TestNewPerRequestServerFactory_OptInToolsetsNeedNaming(t *testing.T) {
 	}
 }
 
+func TestReplayExcludesLiveIncidentLookup(t *testing.T) {
+	factory := NewPerRequestServerFactory("test", emptyDeps(), []string{"builds"}, true, WithReplay(true))
+	for _, header := range []string{"", "retries", "all"} {
+		req, err := http.NewRequest(http.MethodPost, "/mcp", nil)
+		require.NoError(t, err)
+		req.Header.Set(HeaderToolsets, header)
+		names := listToolNames(t, factory(req))
+		require.NotContains(t, names, "list_hosted_agent_incidents")
+		require.Contains(t, names, "get_job_diagnostics")
+	}
+}
+
 func TestNewPerRequestServerFactory_MinimumAccessCannotBeRelaxed(t *testing.T) {
 	factory := NewPerRequestServerFactory("test", emptyDeps(), []string{"user"}, false, WithMinimumAccess(true))
 	for _, tt := range []struct {
@@ -201,7 +213,7 @@ func TestNewPerRequestServerFactory_MinimumAccessCannotBeRelaxed(t *testing.T) {
 		expected []string
 	}{
 		{name: "defaults", expected: []string{"current_user", "access_token"}},
-		{name: "overlapping toolsets", header: "retries,logs", expected: []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics"}},
+		{name: "overlapping toolsets", header: "retries,logs", expected: []string{"list_builds", "get_build", "wait_for_build", "list_jobs", "get_job", "get_job_concurrency", "get_job_diagnostics", "list_hosted_agent_incidents"}},
 		{name: "forbidden toolset", header: "cluster_secrets"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

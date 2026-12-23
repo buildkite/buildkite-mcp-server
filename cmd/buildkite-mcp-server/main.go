@@ -146,6 +146,7 @@ func run(ctx context.Context, cmd *kong.Context) error {
 
 	return cmd.Run(&commands.Globals{
 		Version:             version,
+		Replay:              cli.Replay != "",
 		Client:              client,
 		HTTPClient:          httpClient,
 		BuildkiteLogsClient: mcpbuildkite.JobLogCache{Cache: logCache},
