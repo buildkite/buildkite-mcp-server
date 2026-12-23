@@ -63,7 +63,8 @@ func (c *HTTPCmd) Run(ctx context.Context, globals *Globals) error {
 		FailureSummary:              globals.FailureSummary,
 	}
 
-	factory := server.NewPerRequestServerFactory(globals.Version, deps, c.EnabledToolsets, c.ReadOnly, server.WithMinimumAccess(c.MinimumAccess))
+	factory := server.NewPerRequestServerFactory(globals.Version, deps, c.EnabledToolsets, c.ReadOnly,
+		server.WithMinimumAccess(c.MinimumAccess), server.WithReplay(globals.Replay))
 
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {

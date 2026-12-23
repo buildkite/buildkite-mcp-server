@@ -61,6 +61,7 @@ func (c *StdioCmd) Run(ctx context.Context, globals *Globals) error {
 
 	s := server.NewMCPServer(globals.Version, deps,
 		server.WithReadOnly(c.ReadOnly),
+		server.WithReplay(globals.Replay),
 		server.WithMinimumAccess(c.MinimumAccess),
 		server.WithToolsets(c.EnabledToolsets...))
 

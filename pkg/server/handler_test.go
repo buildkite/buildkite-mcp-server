@@ -193,6 +193,18 @@ func TestNewPerRequestServerFactory_OptInToolsetsNeedNaming(t *testing.T) {
 	}
 }
 
+func TestReplayExcludesLiveIncidentLookup(t *testing.T) {
+	factory := NewPerRequestServerFactory("test", emptyDeps(), []string{"builds"}, true, WithReplay(true))
+	for _, header := range []string{"", "retries", "all"} {
+		req, err := http.NewRequest(http.MethodPost, "/mcp", nil)
+		require.NoError(t, err)
+		req.Header.Set(HeaderToolsets, header)
+		names := listToolNames(t, factory(req))
+		require.NotContains(t, names, "list_hosted_agent_incidents")
+		require.Contains(t, names, "get_job_diagnostics")
+	}
+}
+
 func TestNewPerRequestServerFactory_MinimumAccessCannotBeRelaxed(t *testing.T) {
 	factory := NewPerRequestServerFactory("test", emptyDeps(), []string{"user"}, false, WithMinimumAccess(true))
 	for _, tt := range []struct {

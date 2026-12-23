@@ -19,6 +19,7 @@ type Globals struct {
 	BuildkiteLogsClient buildkite.BuildkiteLogsClient
 	FailureSummary      buildkite.FailureSummaryConfig
 	HeaderPassthrough   *headerpassthrough.Config
+	Replay              bool
 	Version             string
 }
 

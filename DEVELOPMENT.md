@@ -167,7 +167,7 @@ Pass `--replay <path>` to serve responses from a previously recorded HAR file. N
 buildkite-mcp-server stdio --replay ./testdata/my-scenario.har
 ```
 
-Replay matches requests by **method + URL** (plus request body for write methods), not by call order, so the LLM can reach the same endpoints in any sequence. If the same URL appears more than once in the HAR (e.g. paginated requests), each call consumes the next recorded entry for that URL in the order they were recorded.
+Replay matches requests by **method, path and query** (plus request body for write methods). It ignores the host so recordings can run against a different API base URL. If multiple requests share a key, replay consumes the recorded responses in order.
 
 The server returns a clear error if a tool makes a request for which no HAR entry exists, making it easy to detect when a scenario is incomplete.
 
@@ -182,6 +182,8 @@ Because the HAR format is plain JSON you can hand-edit a recorded file to simula
 Standard HAR viewers (Chrome DevTools, [HAR Analyzer](https://toolbox.googleapps.com/apps/har_analyzer/)) can open the files for inspection.
 
 ### Known limitations
+
+- **Public incident reports are live only.** `--record` does not capture the public feeds. `--replay` omits `list_hosted_agent_incidents` so offline evaluations never mix recorded job data with current status reports. Both providers use `GET /api/v2/incidents.json`, so replay cannot distinguish their responses by request key.
 
 - **Full-file rewrite on every request.** Each API call re-marshals and rewrites the entire HAR file. This is fine for typical eval sessions (tens to low hundreds of calls) but will slow down recording for very large sessions. A future improvement would be to append a JSON line and only rewrite on close.
 

@@ -23,6 +23,7 @@ type ToolsetConfig struct {
 	DisabledToolsets []string
 	ReadOnly         bool
 	MinimumAccess    bool
+	Replay           bool
 	OnUnauthorized   func()
 }
 
@@ -56,8 +57,18 @@ func WithMinimumAccess(minimumAccess bool) ToolsetOption {
 	}
 }
 
+// WithReplay excludes tools that would make live requests outside the HAR transport.
+func WithReplay(replay bool) ToolsetOption {
+	return func(cfg *ToolsetConfig) {
+		cfg.Replay = replay
+	}
+}
+
 func (cfg *ToolsetConfig) enabledTools(registry *toolsets.ToolsetRegistry) []toolsets.ToolDefinition {
 	tools := registry.GetEnabledToolsWithExclusions(cfg.EnabledToolsets, cfg.ReadOnly, cfg.DisabledToolsets)
+	if cfg.Replay {
+		tools = slices.DeleteFunc(tools, func(tool toolsets.ToolDefinition) bool { return tool.Tool.Name == "list_hosted_agent_incidents" })
+	}
 	if cfg.MinimumAccess {
 		tools = slices.DeleteFunc(tools, func(tool toolsets.ToolDefinition) bool { return !tool.IsMinimumAccess() })
 	}
