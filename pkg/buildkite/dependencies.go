@@ -3,6 +3,7 @@ package buildkite
 import (
 	"context"
 
+	"github.com/buildkite/go-buildkite/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -27,6 +28,7 @@ type ToolDependencies struct {
 	ClusterQueuesClient         ClusterQueuesClient
 	AgentsClient                AgentsClient
 	ArtifactsClient             ArtifactsClient
+	ReleasesClient              *buildkite.Client
 	AnnotationsClient           AnnotationsClient
 	OrganizationsClient         OrganizationsClient
 	RateLimitClient             RateLimitClient

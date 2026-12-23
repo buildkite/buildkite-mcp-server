@@ -74,8 +74,8 @@ github.com/aymerick/douceur v0.2.0 h1:Mv+mAeH1Q+n9Fr+oyamOlAkUNPWPlA8PPGR0QAaYuP
 github.com/aymerick/douceur v0.2.0/go.mod h1:wlT5vV2O3h55X9m7iVYN0TBM0NH/MmbLnd30/FjWUq4=
 github.com/bitfield/gotestdox v0.2.2 h1:x6RcPAbBbErKLnapz1QeAlf3ospg8efBsedU93CDsnE=
 github.com/bitfield/gotestdox v0.2.2/go.mod h1:D+gwtS0urjBrzguAkTM2wodsTQYFHdpx8eqRJ3N+9pY=
-github.com/buildkite/go-buildkite/v5 v5.42.0 h1:vUzKmuYmCJUyc7BY3xFfQ4GiUWU9kr6tKPCZpEgbCsQ=
-github.com/buildkite/go-buildkite/v5 v5.42.0/go.mod h1:a5uCFNQjMFxT7g4H4NDId+DRkfYBo+CqvryoDZRppPk=
+github.com/buildkite/go-buildkite/v5 v5.43.1-0.20261223000500-48c88b7f1671 h1:K/dXo4nqxLkp/JhotDy/qKCnu7Xv+SGgR+SYzr6VINo=
+github.com/buildkite/go-buildkite/v5 v5.43.1-0.20261223000500-48c88b7f1671/go.mod h1:a5uCFNQjMFxT7g4H4NDId+DRkfYBo+CqvryoDZRppPk=
 github.com/buildkite/roko v1.4.0 h1:DxixoCdpNqxu4/1lXrXbfsKbJSd7r1qoxtef/TT2J80=
 github.com/buildkite/roko v1.4.0/go.mod h1:0vbODqUFEcVf4v2xVXRfZZRsqJVsCCHTG/TBRByGK4E=
 github.com/buildkite/skills v0.1.3 h1:zmP7+QvCBf/0Uimmj6WJWu/Mj5WOlL2bXkjXdKDRyuQ=

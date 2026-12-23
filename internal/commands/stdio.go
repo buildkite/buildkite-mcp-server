@@ -33,6 +33,7 @@ func (c *StdioCmd) Run(ctx context.Context, globals *Globals) error {
 		ClusterQueuesClient:         globals.Client.ClusterQueues,
 		AgentsClient:                globals.Client.Agents,
 		ArtifactsClient:             &buildkite.BuildkiteClientAdapter{Client: globals.Client, HTTPClient: globals.HTTPClient},
+		ReleasesClient:              globals.Client,
 		AnnotationsClient:           globals.Client.Annotations,
 		OrganizationsClient:         globals.Client.Organizations,
 		RateLimitClient:             &buildkite.BuildkiteClientAdapter{Client: globals.Client},

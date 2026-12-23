@@ -709,7 +709,7 @@ func TestCreateBuiltinToolsets(t *testing.T) {
 	registry.RegisterToolsets(builtin)
 
 	// Check that expected toolsets are registered
-	expectedToolsets := []string{"clusters", "cluster_secrets", "cache_registries", "agents", "pipelines", "builds", "retries", "artifacts", "logs", "tests", "annotations", "investigations", "user", "repository_connections", "usage", "skills"}
+	expectedToolsets := []string{"clusters", "cluster_secrets", "cache_registries", "agents", "pipelines", "builds", "retries", "artifacts", "releases", "logs", "tests", "annotations", "investigations", "user", "repository_connections", "usage", "skills"}
 	for _, name := range expectedToolsets {
 		_, exists := registry.Get(name)
 		assert.True(exists, "expected toolset %s to be registered", name)
@@ -1161,6 +1161,24 @@ func TestCacheRegistriesToolset(t *testing.T) {
 	require.Equal(t, []string{"read_clusters"}, registry.GetRequiredScopes([]string{ToolsetCacheRegistries}, true))
 }
 
+func TestReleasesToolset(t *testing.T) {
+	registry := NewToolsetRegistry()
+	registry.RegisterToolsets(CreateBuiltinToolsets())
+	require.NoError(t, ValidateToolsets([]string{ToolsetReleases}))
+	tools := registry.GetEnabledTools([]string{ToolsetReleases}, true)
+	require.Len(t, tools, 13)
+	require.Equal(t, []string{"read_releases"}, registry.GetRequiredScopes([]string{ToolsetReleases}, true))
+	for _, tool := range tools {
+		require.True(t, tool.IsReadOnly(), tool.Tool.Name)
+		require.False(t, tool.IsMinimumAccess(), tool.Tool.Name)
+		require.Equal(t, []string{"read_releases"}, tool.RequiredScopes, tool.Tool.Name)
+	}
+	artifacts := registry.GetEnabledTools([]string{ToolsetArtifacts}, false)
+	for _, tool := range artifacts {
+		require.Equal(t, []string{"read_artifacts"}, tool.RequiredScopes)
+	}
+}
+
 func TestRepositoryConnectionsToolset(t *testing.T) {
 	registry := NewToolsetRegistry()
 	registry.RegisterToolsets(CreateBuiltinToolsets())
@@ -1386,14 +1404,14 @@ func TestPipelineGitHubWebhookProcessingSelectionAndSchemas(t *testing.T) {
 // after confirming it stays out of request paths.
 var stringArgumentsOutsideRequestPaths = []string{
 	"after", "allowed_ip_addresses", "before", "body", "body_format", "branch", "branch_configuration",
-	"cache_ttl", "color", "commit", "configuration", "context", "created_from",
+	"cache_ttl", "color", "columns", "commit", "configuration", "context", "created_from",
 	"created_to", "creator", "cronline", "default_branch", "description",
 	"detail_level", "emoji", "expires_at", "finished_from", "from", "group_key", "hostname",
 	"include", "key", "label", "labels", "max_timestamp", "message",
 	"min_timestamp", "name", "note", "oidc_policy", "order", "owners", "pattern",
 	"period", "policy", "query", "repository", "repository_url",
 	"retry_agent_affinity", "scope", "scope_name", "sort", "sort_by", "state",
-	"step_key", "style", "tags", "time_period", "to", "value", "version",
+	"step_key", "style", "tags", "time_period", "to", "type", "value", "version",
 	"view", "visibility", "yaml",
 	// list_organization_usage puts resource in the request path, but its schema
 	// limits it to a fixed set of values.
@@ -1438,7 +1456,16 @@ func TestRegisteredToolsRejectRedirectingPathIdentifiers(t *testing.T) {
 		if enum, ok := property["enum"].([]any); ok {
 			return enum[0]
 		}
-		switch property["type"] {
+		typ := property["type"]
+		if types, ok := typ.([]any); ok {
+			for _, candidate := range types {
+				if candidate != "null" {
+					typ = candidate
+					break
+				}
+			}
+		}
+		switch typ {
 		case "integer", "number":
 			return 1
 		case "boolean":

@@ -259,6 +259,7 @@ const (
 	ToolsetBuilds                = "builds"
 	ToolsetRetries               = "retries"
 	ToolsetArtifacts             = "artifacts"
+	ToolsetReleases              = "releases"
 	ToolsetLogs                  = "logs"
 	ToolsetTests                 = "tests"
 	ToolsetAnnotations           = "annotations"
@@ -281,6 +282,7 @@ var ValidToolsets = []string{
 	ToolsetBuilds,
 	ToolsetRetries,
 	ToolsetArtifacts,
+	ToolsetReleases,
 	ToolsetLogs,
 	ToolsetTests,
 	ToolsetAnnotations,
@@ -518,6 +520,25 @@ func CreateBuiltinToolsets() map[string]Toolset {
 				newToolDef(buildkite.ListArtifactsForBuild),
 				newToolDef(buildkite.ListArtifactsForJob),
 				newToolDef(buildkite.GetArtifact),
+			},
+		},
+		ToolsetReleases: {
+			Name:        "Releases",
+			Description: "Read resources, observations, the grid, deployables, versions, labels and dashboards",
+			Tools: []ToolDefinition{
+				newToolDef(buildkite.ListReleaseResources),
+				newToolDef(buildkite.GetReleaseResource),
+				newToolDef(buildkite.GetReleaseResourceStatus),
+				newToolDef(buildkite.ListReleaseObservations),
+				newToolDef(buildkite.GetReleaseGrid),
+				newToolDef(buildkite.ListReleaseDeployables),
+				newToolDef(buildkite.GetReleaseDeployable),
+				newToolDef(buildkite.ListReleaseDeployableVersions),
+				newToolDef(buildkite.GetReleaseDeployableVersion),
+				newToolDef(buildkite.ListReleaseLabels),
+				newToolDef(buildkite.GetReleaseLabel),
+				newToolDef(buildkite.ListReleaseDashboards),
+				newToolDef(buildkite.GetReleaseDashboard),
 			},
 		},
 		ToolsetTests: {

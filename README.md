@@ -8,6 +8,18 @@ Full documentation is available at [buildkite.com/docs/apis/mcp-server](https://
 
 ---
 
+## Reading Releases
+
+Use a token with `read_releases` in an organization with Releases enabled:
+
+```sh
+buildkite-mcp-server stdio --enabled-toolsets releases --read-only
+```
+
+Call `list_release_resources` with `org_slug` and an optional `label` filter such as `{"environment":"production"}`. Pass the resource name as `resource_slug` to `get_release_resource_status` with the same `org_slug`. If `active_version_id` is null, nobody has reported a version yet. Otherwise, pass that UUID as `version_id` to `get_release_deployable_version` to inspect the publication.
+
+Use `list_release_observations` for history and `get_release_grid` to compare versions by label where grid access is enabled. The toolset also lists and reads deployables, versions, label definitions and saved dashboards. To continue a list, keep its filters and pass the `after` cursor from `links.next`.
+
 ## Updating a Packages registry
 
 `update_package_registry` is in the `packages` toolset (not `cache_registries`).
