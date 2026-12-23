@@ -130,7 +130,7 @@ func RetryFailedJobs() (mcp.Tool, mcp.ToolHandlerFor[RetryFailedJobsArgs, any], 
 			Description: "Retry the failed jobs in a build that are safe to retry, and report every job retried or skipped with a reason. Unlike the Buildkite REST API's retry_failed_jobs endpoint, which retries every job in the chosen failure states, this classifies each job and retries it individually. Only infrastructure failures are retried: expired, agent_lost (exit status -1 with no signal reason), agent_stop, agent_refused and stack_error. Soft-failed, canceled and timed-out jobs, command failures and other signal reasons are skipped because a retry would likely fail again or undo a deliberate stop. Use retry_job to retry a skipped job after inspecting it",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Retry Failed Jobs",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args RetryFailedJobsArgs) (*mcp.CallToolResult, any, error) {
@@ -143,6 +143,9 @@ func RetryFailedJobs() (mcp.Tool, mcp.ToolHandlerFor[RetryFailedJobsArgs, any], 
 				attribute.String("build_number", args.BuildNumber),
 				attribute.Bool("dry_run", args.DryRun),
 			)
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber}); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			deps := DepsFromContext(ctx)
 			jobs, err := listFailedJobs(ctx, deps.JobsClient, args)
@@ -155,6 +158,7 @@ func RetryFailedJobs() (mcp.Tool, mcp.ToolHandlerFor[RetryFailedJobsArgs, any], 
 				Retried: []RetryFailedJobsItem{},
 				Skipped: []RetryFailedJobsItem{},
 			}
+			rateLimited := false
 			for _, job := range jobs {
 				retry, reason := classifyRetry(job)
 				item := retryFailedJobsItem(job, reason)
@@ -163,6 +167,9 @@ func RetryFailedJobs() (mcp.Tool, mcp.ToolHandlerFor[RetryFailedJobsArgs, any], 
 					result.Skipped = append(result.Skipped, item)
 				case args.DryRun:
 					result.Retried = append(result.Retried, item)
+				case rateLimited:
+					item.Reason = "rate_limited"
+					result.Skipped = append(result.Skipped, item)
 				default:
 					retryJob, _, err := deps.JobsClient.RetryJob(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, job.ID)
 					if isBuildkiteUnauthorized(err) {
@@ -172,7 +179,12 @@ func RetryFailedJobs() (mcp.Tool, mcp.ToolHandlerFor[RetryFailedJobsArgs, any], 
 						return nil, nil, ErrUnauthorized
 					}
 					if err != nil {
-						item.Error = err.Error()
+						if rateLimit := buildkiteRateLimitError(err); rateLimit != nil {
+							rateLimited = true
+							item.Error = rateLimitedMessage(rateLimit)
+						} else {
+							item.Error = err.Error()
+						}
 						result.Errors = append(result.Errors, item)
 						continue
 					}

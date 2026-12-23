@@ -2,7 +2,6 @@ package buildkite
 
 import (
 	"context"
-	"regexp"
 	"strings"
 
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
@@ -17,6 +16,7 @@ type JobsClient interface {
 	GetJob(ctx context.Context, org string, pipeline string, buildNumber string, jobID string) (buildkite.Job, *buildkite.Response, error)
 	GetJobByOrg(ctx context.Context, org string, jobID string) (buildkite.Job, *buildkite.Response, error)
 	GetJobConcurrencyByOrg(ctx context.Context, org string, jobID string) (buildkite.JobConcurrency, *buildkite.Response, error)
+	GetJobDiagnosticsByOrg(ctx context.Context, org string, jobID string, opt *buildkite.JobDiagnosticsOptions) (buildkite.JobDiagnostics, *buildkite.Response, error)
 	UnblockJob(ctx context.Context, org string, pipeline string, buildNumber string, jobID string, opt *buildkite.JobUnblockOptions) (buildkite.Job, *buildkite.Response, error)
 	RetryJob(ctx context.Context, org string, pipeline string, buildNumber string, jobID string) (buildkite.Job, *buildkite.Response, error)
 	GetJobEnvironmentVariables(ctx context.Context, org string, pipeline string, buildNumber string, jobID string) (buildkite.JobEnvs, *buildkite.Response, error)
@@ -190,6 +190,9 @@ func ListJobs() (mcp.Tool, mcp.ToolHandlerFor[ListJobsArgs, any], []string) {
 			if args.After != "" && args.Before != "" {
 				return utils.NewToolResultError("'after' and 'before' are mutually exclusive; provide at most one"), nil, nil
 			}
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber}); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			options := &buildkite.JobsListOptions{
 				IncludeRetriedJobs: args.IncludeRetriedJobs,
@@ -276,6 +279,14 @@ func GetJob() (mcp.Tool, mcp.ToolHandlerFor[GetJobArgs, any], []string) {
 			if (args.PipelineSlug == "") != (args.BuildNumber == "") {
 				return utils.NewToolResultError("provide both 'pipeline_slug' and 'build_number' for a build-scoped lookup, or omit both"), nil, nil
 			}
+			identifiers := map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}
+			if args.PipelineSlug != "" {
+				identifiers["pipeline_slug"] = args.PipelineSlug
+				identifiers["build_number"] = args.BuildNumber
+			}
+			if errResult := validatePathIdentifiers(identifiers); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			deps := DepsFromContext(ctx)
 			var job buildkite.Job
@@ -324,6 +335,9 @@ func GetJobConcurrency() (mcp.Tool, mcp.ToolHandlerFor[GetJobConcurrencyArgs, an
 				attribute.String("org_slug", args.OrgSlug),
 				attribute.String("job_id", args.JobID),
 			)
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			deps := DepsFromContext(ctx)
 			concurrency, _, err := deps.JobsClient.GetJobConcurrencyByOrg(ctx, args.OrgSlug, args.JobID)
@@ -332,6 +346,47 @@ func GetJobConcurrency() (mcp.Tool, mcp.ToolHandlerFor[GetJobConcurrencyArgs, an
 			}
 
 			return mcpTextResult(span, &concurrency)
+		}, []string{"read_builds"}
+}
+
+type GetJobDiagnosticsArgs struct {
+	ToolInput
+	OrgSlug string `json:"org_slug"`
+	JobID   string `json:"job_id" jsonschema:"Job UUID, available from list_jobs or get_job"`
+	Include string `json:"include,omitempty" jsonschema:"Comma-separated: auto, dependencies, errors, events, insights, guidance. Omit to skip optional reads and guidance. auto selects evidence based on the job and availability but never requests errors. Add errors explicitly for OSC reports and a log excerpt (requires read_build_logs). events requests recorded job events and, when available, hosted agent lifecycle events. guidance adds findings from returned evidence without extra reads. Availability depends on permissions and feature flags."`
+}
+
+func GetJobDiagnostics() (mcp.Tool, mcp.ToolHandlerFor[GetJobDiagnosticsArgs, any], []string) {
+	return mcp.Tool{
+			Name:        "get_job_diagnostics",
+			Description: "Get diagnostic evidence for a job UUID: lifecycle, timings, retry policy, concurrency and capacity requirements, with optional dependency expansion, queue insights and server-provided findings and leads. To investigate a failed command, pass include='errors' for OSC error reports and up to 4 KiB of log output from the last report. For the job Timeline or to investigate hosted agent startup delays or failures, pass include='events'. In events.items, read details.message on entries with type 'hosted_agent' for VM provisioning, concurrency limits and container startup when available. provider_refused is about this job; cluster_last_provider_error is cluster-wide. Read each section's limitations and each finding's evidence, limits and next_check. Empty findings do not establish that the job is healthy. Null means evidence was not obtained, not an empty result. Context is current, not historical; queue insights do not establish why this job waited. Requires the Job Diagnostics feature enabled for the organization.",
+			Annotations: &mcp.ToolAnnotations{
+				Title:        "Get Job Diagnostics",
+				ReadOnlyHint: true,
+			},
+		},
+		func(ctx context.Context, request *mcp.CallToolRequest, args GetJobDiagnosticsArgs) (*mcp.CallToolResult, any, error) {
+			ctx, span := trace.Start(ctx, "buildkite.GetJobDiagnostics")
+			defer span.End()
+
+			span.SetAttributes(
+				attribute.String("org_slug", args.OrgSlug),
+				attribute.String("job_id", args.JobID),
+				attribute.String("include", args.Include),
+			)
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}); errResult != nil {
+				return errResult, nil, nil
+			}
+
+			deps := DepsFromContext(ctx)
+			diagnostics, _, err := deps.JobsClient.GetJobDiagnosticsByOrg(ctx, args.OrgSlug, args.JobID, &buildkite.JobDiagnosticsOptions{
+				Include: args.Include,
+			})
+			if err != nil {
+				return handleBuildkiteError(err)
+			}
+
+			return mcpTextResult(span, &diagnostics)
 		}, []string{"read_builds"}
 }
 
@@ -359,7 +414,7 @@ func UnblockJob() (mcp.Tool, mcp.ToolHandlerFor[UnblockJobArgs, any], []string) 
 			Description: "Unblock a blocked job in a Buildkite build to allow it to continue execution",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Unblock Job",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args UnblockJobArgs) (*mcp.CallToolResult, any, error) {
@@ -372,6 +427,9 @@ func UnblockJob() (mcp.Tool, mcp.ToolHandlerFor[UnblockJobArgs, any], []string) 
 				attribute.String("build_number", args.BuildNumber),
 				attribute.String("job_id", args.JobID),
 			)
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			// Prepare unblock options
 			unblockOptions := buildkite.JobUnblockOptions{}
@@ -405,7 +463,7 @@ func RetryJob() (mcp.Tool, mcp.ToolHandlerFor[RetryJobArgs, any], []string) {
 			Description: "Retry a specific failed or timed out job in a Buildkite build",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Retry Job",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args RetryJobArgs) (*mcp.CallToolResult, any, error) {
@@ -418,6 +476,9 @@ func RetryJob() (mcp.Tool, mcp.ToolHandlerFor[RetryJobArgs, any], []string) {
 				attribute.String("build_number", args.BuildNumber),
 				attribute.String("job_id", args.JobID),
 			)
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			deps := DepsFromContext(ctx)
 			job, _, err := deps.JobsClient.RetryJob(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, args.JobID)
@@ -428,8 +489,6 @@ func RetryJob() (mcp.Tool, mcp.ToolHandlerFor[RetryJobArgs, any], []string) {
 			return mcpTextResult(span, &job)
 		}, []string{"retry_builds"}
 }
-
-var cancelJobIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // CancelJobArgs struct for typed parameters
 type CancelJobArgs struct {
@@ -446,7 +505,7 @@ func CancelJob() (mcp.Tool, mcp.ToolHandlerFor[CancelJobArgs, any], []string) {
 			Description: "Cancel a single command job without canceling the rest of its build; use cancel_build to cancel a whole build. Only command jobs that are scheduled, reserved, assigned, accepted, or running can be canceled. A job that has not started becomes 'canceled'; a running job becomes 'canceling' until its agent stops it. Returns the updated job",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Cancel Job",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CancelJobArgs) (*mcp.CallToolResult, any, error) {
@@ -463,18 +522,13 @@ func CancelJob() (mcp.Tool, mcp.ToolHandlerFor[CancelJobArgs, any], []string) {
 			if (args.PipelineSlug == "") != (args.BuildNumber == "") {
 				return utils.NewToolResultError("provide both 'pipeline_slug' and 'build_number' for a build-scoped cancel, or omit both"), nil, nil
 			}
-			// go-buildkite parses the formatted path as a URL, so '/', '%', '?', '#'
-			// or a dot segment in an identifier could turn a job cancel into a
-			// request for another resource, such as a whole-build cancel. Allow
-			// only characters that cannot change the path.
-			identifiers := []string{args.OrgSlug, args.JobID}
+			identifiers := map[string]string{"org_slug": args.OrgSlug, "job_id": args.JobID}
 			if args.PipelineSlug != "" {
-				identifiers = append(identifiers, args.PipelineSlug, args.BuildNumber)
+				identifiers["pipeline_slug"] = args.PipelineSlug
+				identifiers["build_number"] = args.BuildNumber
 			}
-			for _, identifier := range identifiers {
-				if !cancelJobIdentifierPattern.MatchString(identifier) || identifier == "." || identifier == ".." {
-					return utils.NewToolResultError("'org_slug', 'pipeline_slug', 'build_number', and 'job_id' may contain only letters, digits, '-', '_' and '.', and must not be '.' or '..'"), nil, nil
-				}
+			if errResult := validatePathIdentifiers(identifiers); errResult != nil {
+				return errResult, nil, nil
 			}
 
 			deps := DepsFromContext(ctx)
@@ -524,6 +578,9 @@ func GetJobEnvironmentVariables() (mcp.Tool, mcp.ToolHandlerFor[GetJobEnvironmen
 				attribute.String("build_number", args.BuildNumber),
 				attribute.String("job_id", args.JobID),
 			)
+			if errResult := validatePathIdentifiers(map[string]string{"org_slug": args.OrgSlug, "pipeline_slug": args.PipelineSlug, "build_number": args.BuildNumber, "job_id": args.JobID}); errResult != nil {
+				return errResult, nil, nil
+			}
 
 			deps := DepsFromContext(ctx)
 			jobEnvs, _, err := deps.JobsClient.GetJobEnvironmentVariables(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, args.JobID)

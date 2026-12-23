@@ -2,16 +2,17 @@ package tokens
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // EstimateTokens returns an estimate of the number of tokens in the given text.
 func EstimateTokens(text string) int {
-	words := strings.Fields(text)
 	tokenCount := 0
 
-	for _, word := range words {
+	// FieldsSeq avoids holding every word of a large result in one slice.
+	for word := range strings.FieldsSeq(text) {
 		// Simple heuristic: longer words typically split into more tokens
-		wordLen := len([]rune(word))
+		wordLen := utf8.RuneCountInString(word)
 		switch {
 		case wordLen <= 4:
 			tokenCount += 1

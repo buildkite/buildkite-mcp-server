@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/buildkite/go-buildkite/v5"
@@ -21,18 +22,18 @@ func TestClassifyRetry(t *testing.T) {
 		reason string
 	}{
 		{"expired", buildkite.Job{Type: "script", State: "expired"}, true, "expired"},
-		{"agent lost", buildkite.Job{Type: "script", State: "failed", ExitStatus: intPtr(-1)}, true, "agent_lost"},
-		{"timeout killed by agent", buildkite.Job{Type: "script", State: "timed_out", ExitStatus: intPtr(-1), Signal: "SIGKILL", SignalReason: "cancel"}, false, "timed_out"},
-		{"process run error", buildkite.Job{Type: "script", State: "failed", ExitStatus: intPtr(-1), SignalReason: "process_run_error"}, false, "process_run_error"},
-		{"agent stop", buildkite.Job{Type: "script", State: "failed", ExitStatus: intPtr(255), SignalReason: "agent_stop"}, true, "agent_stop"},
+		{"agent lost", buildkite.Job{Type: "script", State: "failed", ExitStatus: new(-1)}, true, "agent_lost"},
+		{"timeout killed by agent", buildkite.Job{Type: "script", State: "timed_out", ExitStatus: new(-1), Signal: "SIGKILL", SignalReason: "cancel"}, false, "timed_out"},
+		{"process run error", buildkite.Job{Type: "script", State: "failed", ExitStatus: new(-1), SignalReason: "process_run_error"}, false, "process_run_error"},
+		{"agent stop", buildkite.Job{Type: "script", State: "failed", ExitStatus: new(255), SignalReason: "agent_stop"}, true, "agent_stop"},
 		{"agent refused", buildkite.Job{Type: "script", State: "failed", SignalReason: "agent_refused"}, true, "agent_refused"},
 		{"stack error", buildkite.Job{Type: "script", State: "failed", SignalReason: "stack_error"}, true, "stack_error"},
-		{"command failure", buildkite.Job{Type: "script", State: "failed", ExitStatus: intPtr(1)}, false, "command_failed"},
-		{"soft failure from infrastructure", buildkite.Job{Type: "script", State: "failed", ExitStatus: intPtr(-1), SoftFailed: true}, false, "soft_failed"},
+		{"command failure", buildkite.Job{Type: "script", State: "failed", ExitStatus: new(1)}, false, "command_failed"},
+		{"soft failure from infrastructure", buildkite.Job{Type: "script", State: "failed", ExitStatus: new(-1), SoftFailed: true}, false, "soft_failed"},
 		{"canceled", buildkite.Job{Type: "script", State: "canceled", SignalReason: "cancel"}, false, "canceled"},
 		{"timed out", buildkite.Job{Type: "script", State: "timed_out", SignalReason: "cancel"}, false, "timed_out"},
 		{"signature rejected", buildkite.Job{Type: "script", State: "failed", SignalReason: "signature_rejected"}, false, "signature_rejected"},
-		{"promised failure still running", buildkite.Job{Type: "script", State: "running", PromisedExitStatus: intPtr(1)}, false, "not_finished"},
+		{"promised failure still running", buildkite.Job{Type: "script", State: "running", PromisedExitStatus: new(1)}, false, "not_finished"},
 		{"trigger job", buildkite.Job{Type: "trigger", State: "failed"}, false, "not_command_job"},
 	}
 	for _, tt := range tests {
@@ -47,10 +48,10 @@ func TestClassifyRetry(t *testing.T) {
 func TestRetryFailedJobs(t *testing.T) {
 	args := RetryFailedJobsArgs{OrgSlug: "test-org", PipelineSlug: "test-pipeline", BuildNumber: "123"}
 	failedJobs := []buildkite.Job{
-		{ID: "lost", Name: "tests", StepKey: "tests", Type: "script", State: "failed", ExitStatus: intPtr(-1)},
-		{ID: "real", Name: "lint", Type: "script", State: "failed", ExitStatus: intPtr(1)},
-		{ID: "stopped", Type: "script", State: "failed", ExitStatus: intPtr(255), SignalReason: "agent_stop"},
-		{ID: "allowed", Type: "script", State: "failed", ExitStatus: intPtr(1), SoftFailed: true},
+		{ID: "lost", Name: "tests", StepKey: "tests", Type: "script", State: "failed", ExitStatus: new(-1)},
+		{ID: "real", Name: "lint", Type: "script", State: "failed", ExitStatus: new(1)},
+		{ID: "stopped", Type: "script", State: "failed", ExitStatus: new(255), SignalReason: "agent_stop"},
+		{ID: "allowed", Type: "script", State: "failed", ExitStatus: new(1), SoftFailed: true},
 	}
 	listJobs := func(t *testing.T) func(context.Context, string, string, string, *buildkite.JobsListOptions) (buildkite.JobsList, *buildkite.Response, error) {
 		return func(_ context.Context, org, pipeline, buildNumber string, opt *buildkite.JobsListOptions) (buildkite.JobsList, *buildkite.Response, error) {
@@ -81,7 +82,7 @@ func TestRetryFailedJobs(t *testing.T) {
 	t.Run("ToolDefinition", func(t *testing.T) {
 		tool, _, scopes := RetryFailedJobs()
 		assert.Equal(t, "retry_failed_jobs", tool.Name)
-		assert.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+		assert.Equal(t, new(true), tool.Annotations.DestructiveHint)
 		assert.Equal(t, []string{"read_builds", "retry_builds"}, scopes)
 	})
 
@@ -112,6 +113,42 @@ func TestRetryFailedJobs(t *testing.T) {
 		assert.Equal(t, []string{"real:command_failed", "allowed:soft_failed"}, ids(decoded.Skipped))
 		assert.Equal(t, []string{"stopped:agent_stop"}, ids(decoded.Errors))
 		assert.Equal(t, "manual retries are not allowed", decoded.Errors[0].Error)
+	})
+
+	t.Run("RateLimitStopsWritesAndReportsPartialProgress", func(t *testing.T) {
+		var attempted []string
+		mockJobs := &MockJobsClient{
+			ListByBuildFunc: func(context.Context, string, string, string, *buildkite.JobsListOptions) (buildkite.JobsList, *buildkite.Response, error) {
+				jobs := append([]buildkite.Job{}, failedJobs...)
+				jobs = append(jobs, buildkite.Job{ID: "expired", Type: "script", State: "expired"})
+				return buildkite.JobsList{Items: jobs}, &buildkite.Response{}, nil
+			},
+			RetryJobFunc: func(_ context.Context, _, _, _, jobID string) (buildkite.Job, *buildkite.Response, error) {
+				attempted = append(attempted, jobID)
+				if jobID == "stopped" {
+					return buildkite.Job{}, nil, &buildkite.ErrorResponse{
+						Response: &http.Response{
+							StatusCode: http.StatusTooManyRequests,
+							Request:    &http.Request{Method: http.MethodPut, URL: &url.URL{Path: "/jobs/stopped/retry"}},
+						},
+						Message: "Please wait 47 seconds before making more requests.",
+					}
+				}
+				return buildkite.Job{ID: jobID + "-retry"}, &buildkite.Response{}, nil
+			},
+		}
+		ctx := ContextWithDeps(context.Background(), ToolDependencies{JobsClient: mockJobs})
+		_, handler, _ := RetryFailedJobs()
+		result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), args)
+		require.NoError(t, err)
+		decoded := decode(t, result)
+
+		require.Equal(t, []string{"lost", "stopped"}, attempted)
+		require.Equal(t, []string{"lost:agent_lost"}, ids(decoded.Retried))
+		require.Equal(t, "lost-retry", decoded.Retried[0].RetryJobID)
+		require.Equal(t, []string{"real:command_failed", "allowed:soft_failed", "expired:rate_limited"}, ids(decoded.Skipped))
+		require.Equal(t, []string{"stopped:agent_stop"}, ids(decoded.Errors))
+		require.Contains(t, decoded.Errors[0].Error, "Please wait 47 seconds")
 	})
 
 	t.Run("DryRunDoesNotRetry", func(t *testing.T) {
@@ -168,7 +205,7 @@ func TestRetryFailedJobs(t *testing.T) {
 		mockJobs := &MockJobsClient{
 			ListByBuildFunc: func(context.Context, string, string, string, *buildkite.JobsListOptions) (buildkite.JobsList, *buildkite.Response, error) {
 				return buildkite.JobsList{
-					Items: []buildkite.Job{{ID: "lost", Type: "script", State: "failed", ExitStatus: intPtr(-1)}},
+					Items: []buildkite.Job{{ID: "lost", Type: "script", State: "failed", ExitStatus: new(-1)}},
 					Links: buildkite.JobsListLinks{Next: "https://api.buildkite.com/v2/organizations/test-org/pipelines/test-pipeline/builds/123/jobs?after=more"},
 				}, &buildkite.Response{}, nil
 			},

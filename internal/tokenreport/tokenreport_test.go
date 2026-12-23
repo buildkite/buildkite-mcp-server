@@ -3,6 +3,7 @@ package tokenreport
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,9 +24,9 @@ func TestBuild(t *testing.T) {
 	require.NoError(t, err)
 
 	registry := toolsets.NewToolsetRegistry()
-	registry.RegisterToolsets(toolsets.CreateBuiltinToolsets())
-	require.Len(t, r.Tools, len(registry.GetEnabledTools([]string{"all"}, false)))
-	require.Equal(t, len(r.Tools), r.Totals.All.Tools)
+	registry.RegisterToolsets(toolsets.CreateBuiltinToolsetsWithRateLimit())
+	require.Len(t, r.Tools, len(registry.GetAllTools()))
+	require.Equal(t, len(registry.GetEnabledTools([]string{"all"}, false)), r.Totals.All.Tools)
 	require.LessOrEqual(t, r.Totals.ReadOnly.Total, r.Totals.All.Total)
 	require.Positive(t, r.Instructions.Tokens)
 
@@ -49,11 +50,15 @@ func TestBuild(t *testing.T) {
 		seen[tool.Name] = true
 		require.Positive(t, tool.Tokens, tool.Name)
 		require.NotEmpty(t, tool.Toolset)
+		if slices.Contains(toolsets.OptInToolsets, tool.Toolset) {
+			continue
+		}
 		sum += tool.Tokens
 		if tool.ReadOnly {
 			readOnlySum += tool.Tokens
 		}
 	}
+	require.True(t, seen["get_rate_limit"], "report includes tools available in the bundled server")
 	require.Equal(t, r.Totals.All.ToolTokens, sum)
 	require.Equal(t, r.Totals.ReadOnly.ToolTokens, readOnlySum)
 	require.Equal(t, len(registry.GetEnabledTools([]string{"all"}, true)), r.Totals.ReadOnly.Tools)

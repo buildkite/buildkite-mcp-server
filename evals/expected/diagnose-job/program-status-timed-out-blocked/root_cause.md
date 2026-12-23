@@ -1,0 +1,3 @@
+The `timed_out_blocked` job timed out, it did not fail on an error. Its `terraform` plan (`deploy/plan`) found 45 resource changes, and the apply (`deploy/apply`) then stopped at the interactive approval prompt `Do you want to perform these actions in workspace "production"?` / `Enter a value:`. CI is non-interactive and the command lacks `-auto-approve`, so nothing answered the prompt, and Buildkite cancelled the job when it hit its 1-minute timeout (`timeout_in_minutes: 1`).
+
+The `terraform` program status record for `deploy/apply` ends in `state=blocked`, waiting on input (`deploy/plan` ends `state=done`). Blaming a slow apply, a provider error, or flaky infrastructure is wrong.

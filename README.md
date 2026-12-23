@@ -10,41 +10,75 @@ Full documentation is available at [buildkite.com/docs/apis/mcp-server](https://
 
 ## Reading Releases
 
-The `releases` toolset reads Targets, organization-owned catalog Components,
-per-Target Component Instances, observed Instance status and observation history,
-and deployment artifacts with their published SHA-256 digests and provenance.
-Existing `artifacts` tools read files attached to build jobs.
+Use a token with `read_releases` in an organization with Releases enabled:
 
-```bash
+```sh
 buildkite-mcp-server stdio --enabled-toolsets releases --read-only
 ```
 
-All Releases tools require `read_deployment_artifacts`. The API also requires
-organization access, organization-admin permission and the `DeploymentArtifacts`
-feature flag. Hosted use requires OAuth consent granting that scope.
+Call `list_release_resources` with `org_slug` and an optional `label` filter such as `{"environment":"production"}`. Pass the resource name as `resource_slug` to `get_release_resource_status` with the same `org_slug`. If `active_version_id` is null, nobody has reported a version yet. Otherwise, pass that UUID as `version_id` to `get_release_deployable_version` to inspect the publication.
 
-Select registrations explicitly by name or UUID, for example
-`target: {"name": "production"}` or `target: {"id": "<Target UUID>"}`.
-`list_release_component_instances` accepts an optional `target`; omit it to
-search across the organization. Its `label: {"environment": "production"}` filter
-matches Target labels. Components include their artifact binding; Instances
-include their Target and Component IDs.
+Use `list_release_observations` for history and `get_release_grid` to compare versions by label where grid access is enabled. The toolset also lists and reads deployables, versions, label definitions and saved dashboards. To continue a list, keep its filters and pass the `after` cursor from `links.next`.
 
-Collections return `items` and cursor `links`; pass the opaque `after` or `before`
-value from those links. Versions are listed newest publication first and include
-digests, yank state and publisher-supplied pull requests. Read a Version by its UUID;
-several Versions can share a digest, and legacy Versions can have a null digest.
-Instance status includes nullable presence, active and last-active digests, and
-read-time catalog resolution indicating whether matching content is registered,
-not which Version produced it.
+## Updating a Packages registry
 
----
+`update_package_registry` is in the `packages` toolset (not `cache_registries`).
+For example, to make a registry private and clear its description, pass:
+
+```json
+{"org_slug":"acme","registry_slug":"widgets","visibility":"private","description":null}
+```
+
+Supply at least one of `visibility` (exactly `public` or `private`), `name`,
+`description`, `emoji`, `color`, or `oidc_policy`. Omitted fields stay unchanged.
+Use `null` to clear `description`, `emoji`, `color`, or `oidc_policy`. To replace
+the OIDC policy, pass a YAML string or a JSON array of policy statements. Setting
+visibility alone does not change OIDC policy. Making a registry public can also
+make its organization public. Renaming a registry can change its slug.
+
+The tool returns the updated registry with its `public` boolean. It requires
+`write_registries` and permission to edit the registry, and is excluded in
+read-only and minimum-access modes.
+
+## Reading queue insights
+
+`get_cluster_queue_insights` is available in the `clusters` toolset, including read-only mode. It accepts `org_slug`, a cluster UUID in `cluster_id`, and a queue UUID in `queue_id` (not the queue key). It requires `read_clusters`, Cluster Insights entitlement, and the Queue Insights REST API feature enabled for the organisation.
+
+By default, it returns current agent and job counts plus recent completions and wait times. The optional `include` parameter accepts a comma-separated list:
+
+- `history`: the selected period's counts, completions and wait times.
+- `history_comparison`: selected and previous history periods, plus change summaries. It does not also require `history`.
+- `hourly_changes`: time-weighted average counts for the current window, yesterday and last week, with changes based on the last completed hour.
+
+Each include works independently. `time_period` accepts `1h` (the default), `24h` or `7d`; it requires `history` or `history_comparison` and does not affect `hourly_changes`. The API validates options and access.
+
+Hosts that support MCP Apps can display interactive charts for `history` and `history_comparison`. Set `view` to `activity` (the default) or `wait_times` to choose the initial tab. You can switch tabs without another request. For a `1h` comparison, the charts show both hours together. All hosts receive the same JSON text.
+
+Current counts are snapshots; history counts use the last value per bucket; hourly averages can be fractional. Responses retain null values, timestamps, coverage and limitations. Null means unavailable, not zero. Check these fields before interpreting changes.
+
+## Reading job diagnostics
+
+`get_job_diagnostics` accepts `org_slug` and a job UUID in `job_id`. It is available in `builds` and `retries`, including read-only and minimum-access modes, and requires `read_builds` plus the Job Diagnostics feature enabled for the organization.
+
+It returns job lifecycle and timings, retry policy, concurrency context and capacity requirements. The optional comma-separated `include` parameter accepts `auto`, `dependencies`, `errors`, `events`, `insights` and `guidance`; omit it to leave optional reads and guidance off. `auto` lets the API select evidence based on the job and availability. Explicit evidence includes can extend that selection. `guidance` adds server-provided findings and leads from the returned evidence without extra reads. Additional scopes, permissions, feature flags and entitlement determine which evidence is available; the API reports limitations per section.
+
+To investigate a failed command, pass `include=errors` or `include=auto,errors`. Only an explicit `errors` request reads the job log for OSC error markers. `errors.items` contains the reports, with up to 4 KiB of log output for the last report. An empty list means the API found no reports. Without `read_build_logs`, the API returns `null` for `errors.items` and sets `errors.limitations.missing_scope` while preserving the other diagnostics.
+
+The response preserves nulls, empty collections, resource references, limitations and retry-policy notes. Null evidence is not an observed empty result. Context is current rather than historical, dependency expansion and event selections are bounded, and queue insights do not establish why a particular job waited. Retry policy does not establish current retry eligibility. Read each guidance finding's evidence pointers, limits and next check; empty findings do not establish that the job is healthy.
+
+Known response fields are decoded into SDK types. Error items, event details, retry matcher unions and unsupported evidence payloads retain their JSON values; unknown fields outside those payloads require an SDK update. Timestamps use the SDK's RFC 3339 formatting.
+
+## Reading organization usage
+
+`list_organization_usage` is in the `usage` toolset and requires `read_usages` plus permission to view the organization's usage. It accepts `org_slug`, a `resource` such as `managed_tests`, `hosted_jobs` or `artifact_storage`, optional inclusive `from` and `to` dates (`YYYY-MM-DD`, given together), `page`, and `per_page` (default 100, up to 500).
+
+Each row is one UTC day of raw usage for the resource, split by pipeline, suite, registry, cluster or model where the resource records them. Rows are not billed amounts. Without dates, it returns the current billing period. The API returns not found until usage API access is enabled for the organization.
 
 ## Retrying builds with limited permissions
 
 The `retries` toolset supports investigating failures and retrying jobs without
 broader build-write access. It includes `list_builds`, `get_build`,
-`wait_for_build`, `list_jobs`, `get_job`, `get_job_concurrency`, `search_logs`, `tail_logs`, `read_logs`,
+`wait_for_build`, `list_jobs`, `get_job`, `get_job_concurrency`, `get_job_diagnostics`, `search_logs`, `tail_logs`, `read_logs`,
 `retry_job`, and `retry_failed_jobs`. It requires `read_builds`,
 `read_build_logs`, and `retry_builds` scopes, not `write_builds`.
 
@@ -112,6 +146,57 @@ It does not require reading logs or changing jobs.
 
 ---
 
+## Configuring scoped cluster agent tokens
+
+The `clusters` toolset includes `list_cluster_tokens`, `get_cluster_token`,
+`create_cluster_token`, and `update_cluster_token`. Reads require `read_clusters`;
+writes require `write_clusters` and are excluded by read-only mode. All four are
+excluded by minimum-access mode. These are cluster **agent tokens**, not the API
+access token used to authenticate MCP. The API enforces feature availability,
+organization/cluster access, supported permissions, and queue validation.
+
+List with `org_slug` and `cluster_id`, then use an item's `id` as `token_id`
+for get/update. To create a token limited to running jobs and reading metrics
+on one queue, call `create_cluster_token` with:
+
+```json
+{
+  "org_slug": "acme",
+  "cluster_id": "00000000-0000-4000-8000-000000000001",
+  "description": "Limited agent pool",
+  "permissions": ["run_jobs", "read_metrics"],
+  "allow_all_queues": false,
+  "allowed_queue_ids": ["00000000-0000-4000-8000-000000000002"]
+}
+```
+
+`permissions` is a replacement allowlist, not an additive change. Omission uses
+full permissions on create and preserves permissions on update; `[]` grants no
+permission-controlled actions. Queue access grants no actions by itself.
+
+Omitted queue settings default to all queues on create and preserve settings on
+update. Restricted creation (`allow_all_queues: false`) requires an explicit
+`allowed_queue_ids` list of REST queue UUIDs, not queue keys. `false` with `[]`
+allows no queues. On update, `allowed_queue_ids: []` clears bindings without
+changing `allow_all_queues`. To switch from restricted to all queues, explicitly
+send `allow_all_queues: true` and `allowed_queue_ids: []`; `true` with nonempty IDs
+is invalid. Explicit `null` is rejected, not treated as omission.
+
+Create requires `description` and also accepts `allowed_ip_addresses` and an
+RFC3339 `expires_at` at least 10 minutes in the future. Expiry cannot be updated.
+Update accepts description and IP restriction changes; an empty IP restriction
+string clears it. The API validates description values.
+
+Only creation returns the token secret; treat that tool result as a credential.
+List/get/update do not retrieve the secret. Permission and queue fields may be
+absent when their API features are disabled; absence is not evidence of
+unrestricted access. Queue changes affect **new agent registrations**, not
+existing agents or jobs. Local synthetic HTTP tests cover these request and
+readback contracts; deployed availability and permission enforcement require
+separate verification. No token deletion or rotation tools are included.
+
+---
+
 ## Configuring GitHub Actions pipelines
 
 `create_pipeline` and `update_pipeline` accept GitHub `provider_settings`
@@ -175,6 +260,46 @@ Any change in `soft_failed` is reported as `state_changed`: transitions between 
 By default, up to three newly blocking failures include their last 20 log entries: `newly_failing` jobs first, then `state_changed` jobs that are now hard failures, such as a job that soft-failed in the baseline. Logs are bounded to 8 KiB of log content each. Set `include_logs: false` to omit logs. Log errors do not discard the comparison, except HTTP 401 authentication errors, which propagate through the server's reauthentication path. The tool requires `read_builds` and `read_build_logs` scopes. Use `get_build_failure_summary` or `tail_logs` to investigate further; a shared failing step does not establish a shared root cause or make a retry safe.
 
 Baseline discovery searches at most 500 candidates. If none is found, the response says no comparison was performed and asks for an explicit baseline. Job inventories are limited to 1,000 jobs per build; larger inventories return an error instead of misleading partial added/removed results. Output omissions are reported separately from the complete outcome counts.
+
+---
+
+## Inspecting Test Scheduler pools
+
+The read-only `tests` toolset includes three Test Scheduler tools:
+
+- `list_test_pools`: find pools for a pipeline/build, with optional
+  case-insensitive exact `key` filtering.
+- `get_test_pool`: inspect a pool's state, planning errors, retry/lease policies,
+  and optional planning details.
+- `get_test_pool_metrics`: read timestamped workload, attempt/result counts,
+  lease holds, and timing for one pool.
+
+These reads require `read_test_pool` and access to the build and suite, not
+`read_suites`. Scheduler must be enabled for the organization. The tools are
+available in read-only mode, but excluded from minimum-access mode.
+
+From a build URL, use `get_build` to obtain the build's `id` and `get_pipeline`
+to obtain the pipeline's `id`. These discovery calls need `read_builds` and
+`read_pipelines`, respectively. Pass those UUIDs as `build_uuid` and
+`pipeline_uuid`, with `org_slug`, to `list_test_pools`; use a returned `id` as
+`pool_uuid` for detail or metrics, retaining `build_uuid`. If discovery tools
+are not enabled, supply the UUIDs directly, not build numbers or pipeline slugs.
+
+Listing returns one page (default 30, maximum 100); no pages are fetched
+automatically. Continue with `after` or `before` from the returned cursor links,
+keeping the same pipeline, build, and key filters. Only accessible, unexpired,
+matching pools are listed; an empty page does not prove no pools exist.
+
+Metrics can lag recent writes and are unavailable after pool expiry. Scope
+conclusions to the pool's Scheduler-managed attempts at `observed_at`, not
+unique tests or the whole build. Neither `drained` nor zero active leases alone
+proves completion or success; use outstanding work and result counts. One
+snapshot cannot establish a stall or execution history. These tools do not
+mutate pools, upload entries, or manage leases.
+
+Local or self-hosted tool support does not establish hosted availability.
+Hosted use also requires a deployment exposing these tools and OAuth access
+with the required scopes.
 
 ---
 

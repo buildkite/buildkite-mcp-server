@@ -274,7 +274,7 @@ func CompareBuilds() (mcp.Tool, mcp.ToolHandlerFor[CompareBuildsArgs, any], []st
 				return utils.NewToolResultError("Build numbers must be positive integers, not UUIDs or URLs"), nil, nil
 			}
 		}
-		options := &buildkite.BuildGetOptions{BuildsListOptions: buildkite.BuildsListOptions{ExcludeJobs: true, ExcludePipeline: true}}
+		options := &buildkite.BuildGetOptions{ExcludeJobs: true, ExcludePipeline: true}
 		target, _, err := deps.BuildsClient.Get(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, options)
 		if err != nil {
 			return handleBuildkiteError(err)
@@ -289,7 +289,7 @@ func CompareBuilds() (mcp.Tool, mcp.ToolHandlerFor[CompareBuildsArgs, any], []st
 			}
 			listOptions := &buildkite.BuildsListOptions{Branch: []string{target.Branch}, State: []string{"passed"},
 				CreatedTo: target.CreatedAt.Time, ExcludeJobs: true, ExcludePipeline: true,
-				ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
+				Page: 1, PerPage: 100}
 			for page := 0; page < 5 && baselineNumber == ""; page++ {
 				builds, response, listErr := deps.BuildsClient.ListByPipeline(ctx, args.OrgSlug, args.PipelineSlug, listOptions)
 				if listErr != nil {
@@ -364,7 +364,7 @@ func CompareBuilds() (mcp.Tool, mcp.ToolHandlerFor[CompareBuildsArgs, any], []st
 					if isBuildkiteUnauthorized(logErr) {
 						return nil, nil, ErrUnauthorized
 					}
-					step.Target.LogError = logErr.Error()
+					step.Target.LogError = partialResultErrorMessage(logErr)
 					continue
 				}
 				entries, _, bounded := boundFailureLogEntries(entries, 8*1024)

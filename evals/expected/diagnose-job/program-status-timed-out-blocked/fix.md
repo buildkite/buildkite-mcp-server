@@ -1,0 +1,1 @@
+Stop the apply from waiting on input in CI: run `terraform apply` non-interactively with `-auto-approve` (ideally applying a reviewed saved plan, or gating it behind a Buildkite block step for production approval), and pass `-input=false` so any future prompt fails fast instead of hanging. Only raising the timeout, or retrying the job, is not a fix.

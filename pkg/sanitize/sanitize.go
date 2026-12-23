@@ -44,6 +44,9 @@ var invisibleRe = regexp.MustCompile("[\u200B-\u200F\u2028-\u202F\u2060-\u2069\u
 // FilterInvisibleCharacters strips zero-width characters, BiDi controls,
 // Unicode tag characters, and hidden modifiers.
 func FilterInvisibleCharacters(s string) string {
+	if !invisibleRe.MatchString(s) {
+		return s
+	}
 	return invisibleRe.ReplaceAllString(s, "")
 }
 
@@ -76,6 +79,9 @@ var suspiciousInfoStringRe = regexp.MustCompile(`(?i)(system|user|assistant|huma
 // FilterCodeFenceMetadata strips suspicious info strings from markdown fenced code
 // blocks to prevent prompt injection via code fence metadata.
 func FilterCodeFenceMetadata(s string) string {
+	if !codeFenceRe.MatchString(s) {
+		return s
+	}
 	return codeFenceRe.ReplaceAllStringFunc(s, func(match string) string {
 		submatch := codeFenceRe.FindStringSubmatch(match)
 		if len(submatch) < 3 {
@@ -224,6 +230,10 @@ var llmDelimiterRules = []delimiterRule{
 // that attempt to break out of data context into prompt instructions.
 func FilterLLMDelimiters(s string) string {
 	for _, rule := range llmDelimiterRules {
+		// Replacing copies s even when nothing matches, and most strings match no rule.
+		if !rule.pattern.MatchString(s) {
+			continue
+		}
 		if rule.replaceFunc {
 			s = rule.pattern.ReplaceAllStringFunc(s, func(match string) string {
 				return strings.ReplaceAll(strings.ReplaceAll(match, "<", "<_"), ">", "_>")

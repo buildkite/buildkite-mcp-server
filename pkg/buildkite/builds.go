@@ -112,7 +112,7 @@ type ListBuildsArgs struct {
 	OrgSlug      string `json:"org_slug"`
 	PipelineSlug string `json:"pipeline_slug,omitempty" jsonschema:"Filter builds by pipeline. When omitted, lists builds across all pipelines in the organization"`
 	Branch       string `json:"branch,omitempty" jsonschema:"Filter builds by git branch name"`
-	State        string `json:"state,omitempty" jsonschema:"Filter builds by state (scheduled, running, passed, failed, canceled, skipped)"`
+	State        string `json:"state,omitempty" jsonschema:"Filter builds by state (scheduled, running, passed, failed, canceled, skipped). Separate multiple states with commas, e.g. 'running,scheduled'."`
 	Commit       string `json:"commit,omitempty" jsonschema:"Full commit SHA"`
 	Creator      string `json:"creator,omitempty" jsonschema:"Creator's user UUID (a build's creator.id), or me"`
 	CreatedFrom  string `json:"created_from,omitempty" jsonschema:"RFC 3339 timestamp or YYYY-MM-DD (UTC)"`
@@ -263,10 +263,8 @@ func ListBuilds() (mcp.Tool, mcp.ToolHandlerFor[ListBuildsArgs, any], []string) 
 			options := &buildkite.BuildsListOptions{
 				ExcludeJobs:     true,
 				ExcludePipeline: true,
-				ListOptions: buildkite.ListOptions{
-					Page:    page,
-					PerPage: perPage,
-				},
+				Page:            page,
+				PerPage:         perPage,
 			}
 
 			// Apply filters
@@ -274,7 +272,10 @@ func ListBuilds() (mcp.Tool, mcp.ToolHandlerFor[ListBuildsArgs, any], []string) 
 				options.Branch = []string{args.Branch}
 			}
 			if args.State != "" {
-				options.State = []string{args.State}
+				options.State = strings.Split(args.State, ",")
+				for i, state := range options.State {
+					options.State[i] = strings.TrimSpace(state)
+				}
 			}
 			if args.Commit != "" {
 				options.Commit = args.Commit
@@ -367,10 +368,8 @@ func GetBuildTestEngineRuns() (mcp.Tool, mcp.ToolHandlerFor[GetBuildTestEngineRu
 
 			deps := DepsFromContext(ctx)
 			build, _, err := deps.BuildsClient.Get(ctx, args.OrgSlug, args.PipelineSlug, args.BuildNumber, &buildkite.BuildGetOptions{
-				BuildsListOptions: buildkite.BuildsListOptions{
-					ExcludeJobs:     true,
-					ExcludePipeline: true,
-				},
+				ExcludeJobs:       true,
+				ExcludePipeline:   true,
 				IncludeTestEngine: true,
 			})
 			if err != nil {
@@ -408,10 +407,8 @@ func GetBuild() (mcp.Tool, mcp.ToolHandlerFor[GetBuildArgs, any], []string) {
 
 			// Jobs are excluded; use list_jobs/get_job for job detail.
 			options := &buildkite.BuildGetOptions{
-				BuildsListOptions: buildkite.BuildsListOptions{
-					ExcludeJobs:     true,
-					ExcludePipeline: true,
-				},
+				ExcludeJobs:       true,
+				ExcludePipeline:   true,
 				IncludeTestEngine: true,
 			}
 
@@ -441,9 +438,9 @@ func GetBuild() (mcp.Tool, mcp.ToolHandlerFor[GetBuildArgs, any], []string) {
 func listAnnotationSummaries(ctx context.Context, orgSlug, pipelineSlug, buildNumber string) ([]buildkite.Annotation, bool, error) {
 	deps := DepsFromContext(ctx)
 	annotations, resp, err := deps.AnnotationsClient.ListByBuild(ctx, orgSlug, pipelineSlug, buildNumber, &buildkite.AnnotationListOptions{
-		ListOptions: buildkite.ListOptions{Page: 1, PerPage: annotationSummaryPageSize},
-		Scope:       "all",
-		OmitBody:    boolPtr(true),
+		Page: 1, PerPage: annotationSummaryPageSize,
+		Scope:    "all",
+		OmitBody: new(true),
 	})
 	if err != nil {
 		return nil, false, err
@@ -523,10 +520,8 @@ func WaitForBuild() (mcp.Tool, mcp.ToolHandlerFor[WaitForBuildArgs, any], []stri
 
 			// Jobs are excluded; use list_jobs/get_job for job detail.
 			options := &buildkite.BuildGetOptions{
-				BuildsListOptions: buildkite.BuildsListOptions{
-					ExcludeJobs:     true,
-					ExcludePipeline: true,
-				},
+				ExcludeJobs:       true,
+				ExcludePipeline:   true,
 				IncludeTestEngine: true,
 			}
 
@@ -555,9 +550,9 @@ func WaitForBuild() (mcp.Tool, mcp.ToolHandlerFor[WaitForBuildArgs, any], []stri
 					}
 
 					// Before the first successful poll there is no state to fall back
-					// on, and an authentication failure will not resolve itself, so
-					// both of those propagate.
-					if !polled || isBuildkiteUnauthorized(err) {
+					// on. Authentication and rate-limit errors also propagate so the
+					// caller can reauthenticate or back off instead of polling again.
+					if !polled || isBuildkiteUnauthorized(err) || buildkiteRateLimitError(err) != nil {
 						return handleBuildkiteError(err)
 					}
 
@@ -666,7 +661,7 @@ func CreateBuild() (mcp.Tool, mcp.ToolHandlerFor[CreateBuildArgs, any], []string
 			Description: "Trigger a new build on a Buildkite pipeline for a specific commit and branch, with optional environment variables, metadata, and author information",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Create Build",
-				DestructiveHint: boolPtr(false),
+				DestructiveHint: new(false),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CreateBuildArgs) (*mcp.CallToolResult, any, error) {
@@ -711,7 +706,7 @@ func CancelBuild() (mcp.Tool, mcp.ToolHandlerFor[CancelBuildArgs, any], []string
 			Description: "Cancel a running build on a Buildkite pipeline",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Cancel Build",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args CancelBuildArgs) (*mcp.CallToolResult, any, error) {
@@ -747,7 +742,7 @@ func RebuildBuild() (mcp.Tool, mcp.ToolHandlerFor[RebuildBuildArgs, any], []stri
 			Description: "Rebuild/retry an entire build on a Buildkite pipeline",
 			Annotations: &mcp.ToolAnnotations{
 				Title:           "Rebuild Build",
-				DestructiveHint: boolPtr(true),
+				DestructiveHint: new(true),
 			},
 		},
 		func(ctx context.Context, request *mcp.CallToolRequest, args RebuildBuildArgs) (*mcp.CallToolResult, any, error) {

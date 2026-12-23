@@ -392,6 +392,7 @@ func TestListBuilds(t *testing.T) {
 			ListByOrgFunc: func(ctx context.Context, org string, opt *buildkite.BuildsListOptions) ([]buildkite.Build, *buildkite.Response, error) {
 				called = true
 				assert.Equal("org", org)
+				assert.Equal([]string{"passed", "running"}, opt.State)
 				return []buildkite.Build{
 					{
 						ID: "123", Number: 1, State: "passed", CreatedAt: &buildkite.Timestamp{},
@@ -415,6 +416,7 @@ func TestListBuilds(t *testing.T) {
 
 		result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), ListBuildsArgs{
 			OrgSlug: "org",
+			State:   "passed, running",
 		})
 		assert.NoError(err)
 		assert.True(called)
@@ -694,7 +696,7 @@ func TestRebuildBuild(t *testing.T) {
 		tool, _, _ := RebuildBuild()
 		require.Equal(t, "rebuild_build", tool.Name)
 		require.Contains(t, tool.Description, "Rebuild")
-		require.Equal(t, boolPtr(true), tool.Annotations.DestructiveHint)
+		require.Equal(t, new(true), tool.Annotations.DestructiveHint)
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -1119,6 +1121,23 @@ func TestWaitForBuildPollErrorHandling(t *testing.T) {
 		// A revoked token never fixes itself, so it must not be reported as
 		// "still running" and retried forever.
 		assert.ErrorIs(err, ErrUnauthorized)
+	})
+
+	t.Run("RateLimitPropagatesAfterSuccessfulPoll", func(t *testing.T) {
+		shortenBuildWait(t, 2*time.Second, time.Millisecond)
+		client, _ := runningThenError(1, &buildkite.ErrorResponse{
+			Response: &http.Response{StatusCode: http.StatusTooManyRequests},
+			Message:  "Please wait 47 seconds before making more requests.",
+		})
+		ctx := ContextWithDeps(context.Background(), ToolDependencies{BuildsClient: client})
+		_, handler, _ := WaitForBuild()
+
+		result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), WaitForBuildArgs{
+			OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "1",
+		})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.Contains(t, getTextResult(t, result).Text, "Please wait 47 seconds")
 	})
 
 	t.Run("ClientAbortSkipsTheAnnotationFetch", func(t *testing.T) {

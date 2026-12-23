@@ -2,332 +2,202 @@ package buildkite
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/url"
 
 	"github.com/buildkite/buildkite-mcp-server/pkg/trace"
 	"github.com/buildkite/go-buildkite/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type ReleasesClient interface {
-	ListTargets(context.Context, string, *buildkite.ReleasesListOptions) (buildkite.ReleasesPage[buildkite.ReleaseTarget], *buildkite.Response, error)
-	GetTarget(context.Context, string, buildkite.ReleaseTargetRef) (buildkite.ReleaseTarget, *buildkite.Response, error)
-	ListComponents(context.Context, string, *buildkite.ReleasesListOptions) (buildkite.ReleasesPage[buildkite.ReleaseComponent], *buildkite.Response, error)
-	GetComponent(context.Context, string, buildkite.ReleaseComponentRef) (buildkite.ReleaseComponent, *buildkite.Response, error)
-	ListComponentInstances(context.Context, string, buildkite.ReleaseTargetRef, *buildkite.ReleasesComponentInstanceListOptions) (buildkite.ReleasesPage[buildkite.ReleaseComponentInstance], *buildkite.Response, error)
-	ListOrganizationComponentInstances(context.Context, string, *buildkite.ReleasesComponentInstanceListOptions) (buildkite.ReleasesPage[buildkite.ReleaseComponentInstance], *buildkite.Response, error)
-	GetComponentInstance(context.Context, string, buildkite.ReleaseComponentInstanceRef) (buildkite.ReleaseComponentInstance, *buildkite.Response, error)
-	ListComponentInstanceStatuses(context.Context, string, buildkite.ReleaseTargetRef, *buildkite.ReleasesListOptions) (buildkite.ReleasesPage[buildkite.ReleaseComponentInstanceStatus], *buildkite.Response, error)
-	GetComponentInstanceStatus(context.Context, string, buildkite.ReleaseTargetRef, string) (buildkite.ReleaseComponentInstanceStatus, *buildkite.Response, error)
-	ListObservations(context.Context, string, buildkite.ReleaseTargetRef, *buildkite.ReleasesObservationListOptions) (buildkite.ReleasesPage[buildkite.ReleaseObservation], *buildkite.Response, error)
-	ListArtifacts(context.Context, string, *buildkite.ReleasesListOptions) (buildkite.ReleasesPage[buildkite.ReleaseArtifact], *buildkite.Response, error)
-	GetArtifact(context.Context, string, buildkite.ReleaseArtifactRef) (buildkite.ReleaseArtifact, *buildkite.Response, error)
-	ListVersions(context.Context, string, buildkite.ReleaseArtifactRef, *buildkite.ReleasesListOptions) (buildkite.ReleasesPage[buildkite.ReleaseArtifactVersion], *buildkite.Response, error)
-	GetVersion(context.Context, string, buildkite.ReleaseVersionRef) (buildkite.ReleaseArtifactVersion, *buildkite.Response, error)
+type ReleaseArgs struct {
+	ToolInput
+	OrgSlug string `json:"org_slug"`
 }
 
 type ReleasesListArgs struct {
-	ToolInput
-	OrgSlug string `json:"org_slug"`
-	After   string `json:"after,omitempty" jsonschema:"Opaque after cursor from links.next; mutually exclusive with before"`
-	Before  string `json:"before,omitempty" jsonschema:"Opaque before cursor from links.prev; mutually exclusive with after"`
-	PerPage int    `json:"per_page,omitempty" jsonschema:"Results per page: 1–100; omission uses the API default of 30"`
+	ReleaseArgs
+	After   string `json:"after,omitempty" jsonschema:"Cursor from links.next; omit before"`
+	Before  string `json:"before,omitempty" jsonschema:"Cursor from links.prev; omit after"`
+	PerPage int    `json:"per_page,omitempty" jsonschema:"1–100, default 30"`
 }
 
-func (a ReleasesListArgs) options() (*buildkite.ReleasesListOptions, error) {
+func (a ReleasesListArgs) options() buildkite.ReleasesListOptions {
+	return buildkite.ReleasesListOptions{After: a.After, Before: a.Before, PerPage: a.PerPage}
+}
+
+func (a ReleasesListArgs) validatePage() error {
 	if a.After != "" && a.Before != "" {
-		return nil, errors.New("after and before are mutually exclusive")
+		return errors.New("after and before are mutually exclusive")
 	}
-	return &buildkite.ReleasesListOptions{After: a.After, Before: a.Before, PerPage: a.PerPage}, nil
+	if a.PerPage < 0 || a.PerPage > 100 {
+		return errors.New("per_page must be between 1 and 100")
+	}
+	return nil
 }
 
-func ListReleaseTargets() (mcp.Tool, mcp.ToolHandlerFor[ReleasesListArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_release_targets", Description: "List organization-owned Releases targets, including archived targets. Returns items and cursor pagination links",
-		Annotations: &mcp.ToolAnnotations{Title: "List Release Targets", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ReleasesListArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListReleaseTargets")
+func releaseRead[A, T any](name, title, description string, read func(context.Context, *buildkite.Client, A) (T, *buildkite.Response, error)) (mcp.Tool, mcp.ToolHandlerFor[A, any], []string) {
+	return mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, args A) (*mcp.CallToolResult, any, error) {
+		ctx, span := trace.Start(ctx, "buildkite."+name)
 		defer span.End()
-		opt, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
+		if page, ok := any(args).(interface{ validatePage() error }); ok {
+			if err := page.validatePage(); err != nil {
+				return handleBuildkiteError(err)
+			}
 		}
-		result, _, err := DepsFromContext(ctx).ReleasesClient.ListTargets(ctx, args.OrgSlug, opt)
+		result, _, err := read(ctx, DepsFromContext(ctx).ReleasesClient, args)
 		if err != nil {
 			return handleBuildkiteError(err)
 		}
 		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+	}, []string{"read_releases"}
 }
 
-type GetReleaseTargetArgs struct {
-	ToolInput
-	OrgSlug string                     `json:"org_slug"`
-	Target  buildkite.ReleaseTargetRef `json:"target" jsonschema:"Exactly one of name or id (target UUID); names are organization-wide and matched literally"`
-}
-
-func GetReleaseTarget() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseTargetArgs, any], []string) {
-	return mcp.Tool{
-		Name: "get_release_target", Description: "Get an organization-owned Releases target by name or UUID, including labels and archive state",
-		Annotations: &mcp.ToolAnnotations{Title: "Get Release Target", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args GetReleaseTargetArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.GetReleaseTarget")
-		defer span.End()
-		result, _, err := DepsFromContext(ctx).ReleasesClient.GetTarget(ctx, args.OrgSlug, args.Target)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
-}
-
-func ListReleaseComponents() (mcp.Tool, mcp.ToolHandlerFor[ReleasesListArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_release_components", Description: "List organization-owned catalog Components with their required deployment-artifact bindings, including archived Components. Returns items and cursor pagination links",
-		Annotations: &mcp.ToolAnnotations{Title: "List Release Components", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ReleasesListArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListReleaseComponents")
-		defer span.End()
-		opt, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		result, _, err := DepsFromContext(ctx).ReleasesClient.ListComponents(ctx, args.OrgSlug, opt)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
-}
-
-type GetReleaseComponentArgs struct {
-	ToolInput
-	OrgSlug   string                        `json:"org_slug"`
-	Component buildkite.ReleaseComponentRef `json:"component" jsonschema:"Exactly one of name or id (catalog Component UUID)"`
-}
-
-func GetReleaseComponent() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseComponentArgs, any], []string) {
-	return mcp.Tool{
-		Name: "get_release_component", Description: "Get an organization-owned catalog Component and its required deployment-artifact binding",
-		Annotations: &mcp.ToolAnnotations{Title: "Get Release Component", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args GetReleaseComponentArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.GetReleaseComponent")
-		defer span.End()
-		result, _, err := DepsFromContext(ctx).ReleasesClient.GetComponent(ctx, args.OrgSlug, args.Component)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
-}
-
-type ListReleaseComponentInstancesArgs struct {
+type ListReleaseResourcesArgs struct {
 	ReleasesListArgs
-	Target *buildkite.ReleaseTargetRef         `json:"target,omitempty" jsonschema:"Omit for organization-wide discovery; otherwise exactly one of name or id (Target UUID)"`
-	Label  buildkite.ReleaseTargetLabelFilters `json:"label,omitempty" jsonschema:"Match all supplied label pairs on the Component Instance's Target"`
+	Label buildkite.ReleaseLabelFilters `json:"label,omitempty" jsonschema:"Match all supplied label key and value pairs"`
 }
 
-func ListReleaseComponentInstances() (mcp.Tool, mcp.ToolHandlerFor[ListReleaseComponentInstancesArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_release_component_instances", Description: "List Component Instances across the organization or on one Target, including archived registrations. Filter by Target labels. Returns items and cursor pagination links",
-		Annotations: &mcp.ToolAnnotations{Title: "List Release Component Instances", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ListReleaseComponentInstancesArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListReleaseComponentInstances")
-		defer span.End()
-		pagination, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		opt := &buildkite.ReleasesComponentInstanceListOptions{ReleasesListOptions: *pagination, Label: args.Label}
-		api := DepsFromContext(ctx).ReleasesClient
-		var result buildkite.ReleasesPage[buildkite.ReleaseComponentInstance]
-		if args.Target == nil {
-			result, _, err = api.ListOrganizationComponentInstances(ctx, args.OrgSlug, opt)
-		} else {
-			result, _, err = api.ListComponentInstances(ctx, args.OrgSlug, *args.Target, opt)
-		}
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+func ListReleaseResources() (mcp.Tool, mcp.ToolHandlerFor[ListReleaseResourcesArgs, any], []string) {
+	return releaseRead("list_release_resources", "List Release Resources", "List resources, including archived registrations, with their labels and deployables", func(ctx context.Context, c *buildkite.Client, a ListReleaseResourcesArgs) (buildkite.ReleasesPage[buildkite.ReleaseResource], *buildkite.Response, error) {
+		return c.Releases.ListResources(ctx, a.OrgSlug, &buildkite.ReleasesResourceListOptions{ReleasesListOptions: a.options(), Label: a.Label})
+	})
 }
 
-type GetReleaseComponentInstanceArgs struct {
-	ToolInput
-	OrgSlug  string                                `json:"org_slug"`
-	Instance buildkite.ReleaseComponentInstanceRef `json:"instance" jsonschema:"Either id (Component Instance UUID), or name plus target with exactly one of name or id; do not combine forms"`
+type GetReleaseResourceArgs struct {
+	ReleaseArgs
+	ResourceSlug string `json:"resource_slug,omitempty" jsonschema:"Exact resource name; supply this or resource_id, never both"`
+	ResourceID   string `json:"resource_id,omitempty" jsonschema:"Resource UUID"`
 }
 
-func GetReleaseComponentInstance() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseComponentInstanceArgs, any], []string) {
-	return mcp.Tool{
-		Name: "get_release_component_instance", Description: "Get a Component Instance registration, including its Target and catalog Component IDs and archive state",
-		Annotations: &mcp.ToolAnnotations{Title: "Get Release Component Instance", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args GetReleaseComponentInstanceArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.GetReleaseComponentInstance")
-		defer span.End()
-		result, _, err := DepsFromContext(ctx).ReleasesClient.GetComponentInstance(ctx, args.OrgSlug, args.Instance)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+func GetReleaseResource() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseResourceArgs, any], []string) {
+	return releaseRead("get_release_resource", "Get Release Resource", "Read a resource's deployable, labels and archive state", func(ctx context.Context, c *buildkite.Client, a GetReleaseResourceArgs) (buildkite.ReleaseResource, *buildkite.Response, error) {
+		return c.Releases.GetResource(ctx, a.OrgSlug, buildkite.ReleaseResourceRef{Name: a.ResourceSlug, ID: a.ResourceID})
+	})
 }
 
-type ReleasesTargetListArgs struct {
-	ReleasesListArgs
-	Target buildkite.ReleaseTargetRef `json:"target" jsonschema:"Exactly one of name or id (Target UUID)"`
-}
-
-func ListReleaseComponentInstanceStatuses() (mcp.Tool, mcp.ToolHandlerFor[ReleasesTargetListArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_release_component_instance_statuses", Description: "List observed Component Instance state and digest catalog resolution on a Target. Null state means never observed, not absent. Returns items and cursor pagination links",
-		Annotations: &mcp.ToolAnnotations{Title: "List Release Component Instance Statuses", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ReleasesTargetListArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListReleaseComponentInstanceStatuses")
-		defer span.End()
-		opt, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		result, _, err := DepsFromContext(ctx).ReleasesClient.ListComponentInstanceStatuses(ctx, args.OrgSlug, args.Target, opt)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
-}
-
-type GetReleaseComponentInstanceStatusArgs struct {
-	ToolInput
-	OrgSlug  string                     `json:"org_slug"`
-	Target   buildkite.ReleaseTargetRef `json:"target" jsonschema:"Exactly one of name or id (Target UUID)"`
-	Instance string                     `json:"instance" jsonschema:"Component Instance name within the Target"`
-}
-
-func GetReleaseComponentInstanceStatus() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseComponentInstanceStatusArgs, any], []string) {
-	return mcp.Tool{
-		Name: "get_release_component_instance_status", Description: "Get a Component Instance's observed presence, active and last-active digests, and read-time catalog resolution. Null state means never observed",
-		Annotations: &mcp.ToolAnnotations{Title: "Get Release Component Instance Status", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args GetReleaseComponentInstanceStatusArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.GetReleaseComponentInstanceStatus")
-		defer span.End()
-		result, _, err := DepsFromContext(ctx).ReleasesClient.GetComponentInstanceStatus(ctx, args.OrgSlug, args.Target, args.Instance)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+func GetReleaseResourceStatus() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseResourceArgs, any], []string) {
+	return releaseRead("get_release_resource_status", "Get Release Resource Status", "Read the last observed version and observation times. A null active_version_id means the resource has never been observed. Silence does not establish reachability.", func(ctx context.Context, c *buildkite.Client, a GetReleaseResourceArgs) (buildkite.ReleaseResourceStatus, *buildkite.Response, error) {
+		return c.Releases.GetResourceStatus(ctx, a.OrgSlug, buildkite.ReleaseResourceRef{Name: a.ResourceSlug, ID: a.ResourceID})
+	})
 }
 
 type ListReleaseObservationsArgs struct {
-	ReleasesTargetListArgs
-	Instance string `json:"instance,omitempty" jsonschema:"Exact Component Instance name"`
-	Type     string `json:"type,omitempty" jsonschema:"Comma-separated event types: ComponentInstanceAppeared, ComponentInstanceDisappeared, ComponentInstanceVersionObserved"`
+	ReleasesListArgs
+	Resource   string `json:"resource,omitempty" jsonschema:"Exact resource name; omit resource_id"`
+	ResourceID string `json:"resource_id,omitempty" jsonschema:"Resource UUID; omit resource"`
+	Type       string `json:"type,omitempty" jsonschema:"Supported event: ResourceVersionObserved"`
 }
 
 func ListReleaseObservations() (mcp.Tool, mcp.ToolHandlerFor[ListReleaseObservationsArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_release_observations", Description: "Browse a Releases target's observation history newest sequence first. Returns items and cursor pagination links; not a polling feed or evidence of desired state",
-		Annotations: &mcp.ToolAnnotations{Title: "List Release Observations", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ListReleaseObservationsArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListReleaseObservations")
-		defer span.End()
-		opt, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		result, _, err := DepsFromContext(ctx).ReleasesClient.ListObservations(ctx, args.OrgSlug, args.Target, &buildkite.ReleasesObservationListOptions{
-			ReleasesListOptions: *opt, Instance: args.Instance, Type: args.Type,
-		})
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+	return releaseRead("list_release_observations", "List Release Observations", "Browse version observations newest first across the organization or by descending sequence for one resource", func(ctx context.Context, c *buildkite.Client, a ListReleaseObservationsArgs) (buildkite.ReleasesPage[buildkite.ReleaseResourceObservation], *buildkite.Response, error) {
+		return c.Releases.ListResourceObservations(ctx, a.OrgSlug, &buildkite.ReleasesResourceObservationListOptions{ReleasesListOptions: a.options(), Resource: a.Resource, ResourceID: a.ResourceID, Type: a.Type})
+	})
 }
 
-func ListDeploymentArtifacts() (mcp.Tool, mcp.ToolHandlerFor[ReleasesListArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_deployment_artifacts", Description: "List the Releases deployment-artifact catalog, including archived entries. Not build-job artifact files. Returns items and cursor pagination links",
-		Annotations: &mcp.ToolAnnotations{Title: "List Deployment Artifacts", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ReleasesListArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListDeploymentArtifacts")
-		defer span.End()
-		opt, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		result, _, err := DepsFromContext(ctx).ReleasesClient.ListArtifacts(ctx, args.OrgSlug, opt)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+type GetReleaseGridArgs struct {
+	ReleaseArgs
+	Rows      []string `json:"rows" jsonschema:"1–3 levels, outermost first. Each is comma-separated label keys with optional preferred values after a colon, e.g. environment:staging,production"`
+	Columns   string   `json:"columns" jsonschema:"One level in the same syntax as rows"`
+	Filter    []string `json:"filter,omitempty" jsonschema:"Up to 20 conditions, all required: key:is:a,b, key:is_not:a,b, key:exists or key:not_exists"`
+	Open      []string `json:"open,omitempty" jsonschema:"Up to 50 slash-separated row paths to expand"`
+	Unmatched []string `json:"unmatched,omitempty" jsonschema:"Up to 50 row paths to expand for missing labels. Use an empty string for the outermost level."`
 }
 
-type GetDeploymentArtifactArgs struct {
-	ToolInput
-	OrgSlug  string                       `json:"org_slug"`
-	Artifact buildkite.ReleaseArtifactRef `json:"artifact" jsonschema:"Exactly one of name or id (deployment-artifact UUID), not a build-job artifact ID"`
-}
-
-func GetDeploymentArtifact() (mcp.Tool, mcp.ToolHandlerFor[GetDeploymentArtifactArgs, any], []string) {
-	return mcp.Tool{
-		Name: "get_deployment_artifact", Description: "Get a Releases deployment-artifact catalog entry and archive state. Not a build-job artifact file",
-		Annotations: &mcp.ToolAnnotations{Title: "Get Deployment Artifact", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args GetDeploymentArtifactArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.GetDeploymentArtifact")
-		defer span.End()
-		result, _, err := DepsFromContext(ctx).ReleasesClient.GetArtifact(ctx, args.OrgSlug, args.Artifact)
+func GetReleaseGrid() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseGridArgs, any], []string) {
+	return releaseRead("get_release_grid", "Get Release Grid", "Group active resources by labels to compare observed versions. Percent-encode individual label keys and values before joining them with separators. Requires grid access.", func(ctx context.Context, c *buildkite.Client, a GetReleaseGridArgs) (json.RawMessage, *buildkite.Response, error) {
+		// The SDK does not yet expose the grid endpoint.
+		q := url.Values{"rows[]": a.Rows, "columns": {a.Columns}, "filter[]": a.Filter, "open[]": a.Open, "unmatched[]": a.Unmatched}
+		req, err := c.NewRequest(ctx, http.MethodGet, "v2/organizations/"+url.PathEscape(a.OrgSlug)+"/releases/grid?"+q.Encode(), nil)
 		if err != nil {
-			return handleBuildkiteError(err)
+			return nil, nil, err
 		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+		var grid json.RawMessage
+		resp, err := c.Do(req, &grid)
+		return grid, resp, err
+	})
 }
 
-type ListDeploymentArtifactVersionsArgs struct {
+func ListReleaseDeployables() (mcp.Tool, mcp.ToolHandlerFor[ReleasesListArgs, any], []string) {
+	return releaseRead("list_release_deployables", "List Release Deployables", "List generic and OCI image deployables, including archived registrations", func(ctx context.Context, c *buildkite.Client, a ReleasesListArgs) (buildkite.ReleasesPage[buildkite.ReleaseDeployable], *buildkite.Response, error) {
+		opt := a.options()
+		return c.Releases.ListDeployables(ctx, a.OrgSlug, &opt)
+	})
+}
+
+type GetReleaseDeployableArgs struct {
+	ReleaseArgs
+	ReleaseDeployableSelector
+}
+
+type ReleaseDeployableSelector struct {
+	DeployableSlug string `json:"deployable_slug,omitempty" jsonschema:"Exact deployable name; supply this or deployable_id, never both"`
+	DeployableID   string `json:"deployable_id,omitempty" jsonschema:"Deployable UUID"`
+}
+
+func GetReleaseDeployable() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseDeployableArgs, any], []string) {
+	return releaseRead("get_release_deployable", "Get Release Deployable", "Read a deployable's type and archive state", func(ctx context.Context, c *buildkite.Client, a GetReleaseDeployableArgs) (buildkite.ReleaseDeployable, *buildkite.Response, error) {
+		return c.Releases.GetDeployable(ctx, a.OrgSlug, buildkite.ReleaseDeployableRef{Name: a.DeployableSlug, ID: a.DeployableID})
+	})
+}
+
+type ListReleaseDeployableVersionsArgs struct {
 	ReleasesListArgs
-	Artifact buildkite.ReleaseArtifactRef `json:"artifact" jsonschema:"Exactly one of name or id (deployment-artifact UUID)"`
+	ReleaseDeployableSelector
 }
 
-func ListDeploymentArtifactVersions() (mcp.Tool, mcp.ToolHandlerFor[ListDeploymentArtifactVersionsArgs, any], []string) {
-	return mcp.Tool{
-		Name: "list_deployment_artifact_versions", Description: "List Versions newest publication first, including repeated digests, legacy digestless publications, provenance and yank state. Returns items and cursor pagination links",
-		Annotations: &mcp.ToolAnnotations{Title: "List Deployment Artifact Versions", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ListDeploymentArtifactVersionsArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.ListDeploymentArtifactVersions")
-		defer span.End()
-		opt, err := args.options()
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		result, _, err := DepsFromContext(ctx).ReleasesClient.ListVersions(ctx, args.OrgSlug, args.Artifact, opt)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+func ListReleaseDeployableVersions() (mcp.Tool, mcp.ToolHandlerFor[ListReleaseDeployableVersionsArgs, any], []string) {
+	return releaseRead("list_release_deployable_versions", "List Release Deployable Versions", "List a deployable's published versions, including provenance and yank state", func(ctx context.Context, c *buildkite.Client, a ListReleaseDeployableVersionsArgs) (buildkite.ReleasesPage[buildkite.ReleaseDeployableVersion], *buildkite.Response, error) {
+		opt := a.options()
+		return c.Releases.ListVersions(ctx, a.OrgSlug, buildkite.ReleaseDeployableRef{Name: a.DeployableSlug, ID: a.DeployableID}, &opt)
+	})
 }
 
-type GetDeploymentArtifactVersionArgs struct {
-	ToolInput
-	OrgSlug string                      `json:"org_slug"`
-	Version buildkite.ReleaseVersionRef `json:"version" jsonschema:"Publication UUID in id; Versions are addressed only by UUID, not by digest or version label"`
+type GetReleaseDeployableVersionArgs struct {
+	ReleaseArgs
+	VersionID string `json:"version_id" jsonschema:"Version UUID from active_version_id, version_id or a listed version"`
 }
 
-func GetDeploymentArtifactVersion() (mcp.Tool, mcp.ToolHandlerFor[GetDeploymentArtifactVersionArgs, any], []string) {
-	return mcp.Tool{
-		Name: "get_deployment_artifact_version", Description: "Get one Version publication by UUID, including its nullable digest, provenance and yank state. Matching observed content does not identify a producing Version",
-		Annotations: &mcp.ToolAnnotations{Title: "Get Deployment Artifact Version", ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args GetDeploymentArtifactVersionArgs) (*mcp.CallToolResult, any, error) {
-		ctx, span := trace.Start(ctx, "buildkite.GetDeploymentArtifactVersion")
-		defer span.End()
-		result, _, err := DepsFromContext(ctx).ReleasesClient.GetVersion(ctx, args.OrgSlug, args.Version)
-		if err != nil {
-			return handleBuildkiteError(err)
-		}
-		return mcpTextResult(span, &result)
-	}, []string{"read_deployment_artifacts"}
+func GetReleaseDeployableVersion() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseDeployableVersionArgs, any], []string) {
+	return releaseRead("get_release_deployable_version", "Get Release Deployable Version", "Read one publication by UUID, including its generic identifier or OCI image digest", func(ctx context.Context, c *buildkite.Client, a GetReleaseDeployableVersionArgs) (buildkite.ReleaseDeployableVersion, *buildkite.Response, error) {
+		return c.Releases.GetVersion(ctx, a.OrgSlug, buildkite.ReleaseVersionRef{ID: a.VersionID})
+	})
+}
+
+func ListReleaseLabels() (mcp.Tool, mcp.ToolHandlerFor[ReleasesListArgs, any], []string) {
+	return releaseRead("list_release_labels", "List Release Labels", "List organization label definitions and allowed values for resource filters", func(ctx context.Context, c *buildkite.Client, a ReleasesListArgs) (buildkite.ReleasesPage[buildkite.ReleaseLabel], *buildkite.Response, error) {
+		opt := a.options()
+		return c.Releases.ListLabels(ctx, a.OrgSlug, &opt)
+	})
+}
+
+type GetReleaseLabelArgs struct {
+	ReleaseArgs
+	LabelSlug string `json:"label_slug,omitempty" jsonschema:"Exact label key; supply this or label_id, never both"`
+	LabelID   string `json:"label_id,omitempty" jsonschema:"Label UUID"`
+}
+
+func GetReleaseLabel() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseLabelArgs, any], []string) {
+	return releaseRead("get_release_label", "Get Release Label", "Read a label definition and its allowed values", func(ctx context.Context, c *buildkite.Client, a GetReleaseLabelArgs) (buildkite.ReleaseLabel, *buildkite.Response, error) {
+		return c.Releases.GetLabel(ctx, a.OrgSlug, buildkite.ReleaseLabelRef{Key: a.LabelSlug, ID: a.LabelID})
+	})
+}
+
+func ListReleaseDashboards() (mcp.Tool, mcp.ToolHandlerFor[ReleasesListArgs, any], []string) {
+	return releaseRead("list_release_dashboards", "List Release Dashboards", "List saved Releases dashboards, newest first", func(ctx context.Context, c *buildkite.Client, a ReleasesListArgs) (buildkite.ReleasesPage[buildkite.ReleaseDashboard], *buildkite.Response, error) {
+		return c.Releases.ListDashboards(ctx, a.OrgSlug, &buildkite.ReleasesDashboardListOptions{ReleasesListOptions: a.options()})
+	})
+}
+
+type GetReleaseDashboardArgs struct {
+	ReleaseArgs
+	DashboardID string `json:"dashboard_id" jsonschema:"Dashboard UUID"`
+}
+
+func GetReleaseDashboard() (mcp.Tool, mcp.ToolHandlerFor[GetReleaseDashboardArgs, any], []string) {
+	return releaseRead("get_release_dashboard", "Get Release Dashboard", "Read a saved dashboard's layout and filters", func(ctx context.Context, c *buildkite.Client, a GetReleaseDashboardArgs) (buildkite.ReleaseDashboard, *buildkite.Response, error) {
+		return c.Releases.GetDashboard(ctx, a.OrgSlug, buildkite.ReleaseDashboardRef{ID: a.DashboardID})
+	})
 }

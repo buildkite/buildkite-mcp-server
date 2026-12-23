@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	buildkitelogs "github.com/buildkite/buildkite-logs"
 	"github.com/buildkite/go-buildkite/v5"
 	"github.com/stretchr/testify/require"
 )
@@ -69,8 +68,8 @@ func TestCompareBuildJobsIdentityAndTimings(t *testing.T) {
 	base := []buildkite.Job{
 		{ID: "base-linux", StepKey: "test", Matrix: map[string]any{"os": "linux"}, State: "passed", StartedAt: stamp(10), FinishedAt: stamp(20)},
 		{ID: "base-mac", StepKey: "test", Matrix: map[string]any{"os": "mac"}, State: "failed"},
-		{ID: "base-shard0", StepKey: "parallel", ParallelGroupIndex: testPtr(0), ParallelGroupTotal: testPtr(2), State: "passed"},
-		{ID: "base-shard1", StepKey: "parallel", ParallelGroupIndex: testPtr(1), ParallelGroupTotal: testPtr(2), State: "passed"},
+		{ID: "base-shard0", StepKey: "parallel", ParallelGroupIndex: new(0), ParallelGroupTotal: new(2), State: "passed"},
+		{ID: "base-shard1", StepKey: "parallel", ParallelGroupIndex: new(1), ParallelGroupTotal: new(2), State: "passed"},
 		{ID: "base-no-key", Name: "same name", State: "passed"},
 		{ID: "base-duplicate", StepKey: "duplicate", State: "passed"},
 		{ID: "base-removed", StepKey: "removed", State: "passed"},
@@ -78,8 +77,8 @@ func TestCompareBuildJobsIdentityAndTimings(t *testing.T) {
 	target := []buildkite.Job{
 		{ID: "target-mac", StepKey: "test", Matrix: map[string]any{"os": "mac"}, State: "passed", RetriesCount: 1},
 		{ID: "target-linux", StepKey: "test", Matrix: map[string]any{"os": "linux"}, State: "failed", ScheduledAt: stamp(90), StartedAt: stamp(100), FinishedAt: stamp(130)},
-		{ID: "target-shard1", StepKey: "parallel", ParallelGroupIndex: testPtr(1), ParallelGroupTotal: testPtr(2), State: "failed"},
-		{ID: "target-shard0", StepKey: "parallel", ParallelGroupIndex: testPtr(0), ParallelGroupTotal: testPtr(2), State: "passed"},
+		{ID: "target-shard1", StepKey: "parallel", ParallelGroupIndex: new(1), ParallelGroupTotal: new(2), State: "failed"},
+		{ID: "target-shard0", StepKey: "parallel", ParallelGroupIndex: new(0), ParallelGroupTotal: new(2), State: "passed"},
 		{ID: "target-no-key", Name: "same name", State: "failed"},
 		{ID: "target-duplicate1", StepKey: "duplicate", State: "passed"},
 		{ID: "target-duplicate2", StepKey: "duplicate", State: "passed"},
@@ -99,7 +98,7 @@ func TestCompareBuildJobsIdentityAndTimings(t *testing.T) {
 	require.Nil(t, comparisonDuration(stamp(20), stamp(10)))
 	require.Nil(t, comparisonDuration(nil, stamp(10)))
 	// Different parallel group sizes must not produce misleading timing deltas.
-	require.NotEqual(t, comparisonIdentity(base[2]), comparisonIdentity(buildkite.Job{StepKey: "parallel", ParallelGroupIndex: testPtr(0), ParallelGroupTotal: testPtr(3)}))
+	require.NotEqual(t, comparisonIdentity(base[2]), comparisonIdentity(buildkite.Job{StepKey: "parallel", ParallelGroupIndex: new(0), ParallelGroupTotal: new(3)}))
 }
 
 func TestCompareBuildJobsNameFallback(t *testing.T) {
@@ -113,8 +112,8 @@ func TestCompareBuildJobsNameFallback(t *testing.T) {
 		{"different type", func(j *buildkite.Job) { j.Type = "trigger" }},
 		{"different group", func(j *buildkite.Job) { j.GroupKey = "other" }},
 		{"different matrix", func(j *buildkite.Job) { j.Matrix = map[string]any{"os": "linux"} }},
-		{"different shard", func(j *buildkite.Job) { j.ParallelGroupIndex = testPtr(1) }},
-		{"different parallelism", func(j *buildkite.Job) { j.ParallelGroupTotal = testPtr(3) }},
+		{"different shard", func(j *buildkite.Job) { j.ParallelGroupIndex = new(1) }},
+		{"different parallelism", func(j *buildkite.Job) { j.ParallelGroupTotal = new(3) }},
 		{"key cannot match name", func(j *buildkite.Job) { j.StepKey = job.Name }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,7 +257,7 @@ func TestCompareBuildsBaselineSelection(t *testing.T) {
 				}
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: number + "-job", StepKey: "test", State: state}}}, nil, nil
 			}}
-			args := CompareBuildsArgs{OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42", IncludeLogs: testPtr(false)}
+			args := CompareBuildsArgs{OrgSlug: "org", PipelineSlug: "pipeline", BuildNumber: "42", IncludeLogs: new(false)}
 			if explicit {
 				args.BaselineBuildNumber = "40"
 			}
@@ -398,8 +397,7 @@ func TestCompareBuildsNoBaselineAndErrors(t *testing.T) {
 }
 
 func TestCompareBuildsLogEvidence(t *testing.T) {
-	path := t.TempDir() + "/logs.parquet"
-	writeTestParquetFile(t, path, []string{strings.Repeat("x", 10000), "failure evidence"})
+	path := newTestJobLog(t, []string{strings.Repeat("x", 10000), "failure evidence"})
 	builds := &MockBuildsClient{GetFunc: func(_ context.Context, _, _, number string, _ *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 		if number == "42" {
 			return buildkite.Build{Number: 42, Branch: "main"}, nil, nil
@@ -418,13 +416,13 @@ func TestCompareBuildsLogEvidence(t *testing.T) {
 		return list, nil, nil
 	}}
 	calls := 0
-	logs := &MockBuildkiteLogsClient{NewReaderFunc: func(ctx context.Context, _, _, number, job string, _ time.Duration, _ bool) (*buildkitelogs.ParquetReader, error) {
+	logs := &MockBuildkiteLogsClient{OpenJobLogFunc: func(ctx context.Context, _, _, number, job string, _ time.Duration, _ bool) (JobLog, error) {
 		calls++
 		require.Equal(t, "42", number)
 		if job == "1" {
 			return nil, errors.New("logs unavailable")
 		}
-		return buildkitelogs.NewParquetReader(path), nil
+		return path, nil
 	}}
 	_, handler, _ := CompareBuilds()
 	res, _, err := handler(ContextWithDeps(context.Background(), ToolDependencies{BuildsClient: builds, JobsClient: jobs, BuildkiteLogsClient: logs}), nil, CompareBuildsArgs{BuildNumber: "42", BaselineBuildNumber: "40"})
@@ -444,8 +442,7 @@ func TestCompareBuildsLogEvidence(t *testing.T) {
 // A job that soft-failed in the baseline and now hard-fails is state_changed,
 // but it blocks the build, so it gets log evidence; new soft failures do not.
 func TestCompareBuildsLogEvidenceForNewlyBlockingStateChange(t *testing.T) {
-	path := t.TempDir() + "/logs.parquet"
-	writeTestParquetFile(t, path, []string{"hard failure evidence"})
+	path := newTestJobLog(t, []string{"hard failure evidence"})
 	builds := &MockBuildsClient{GetFunc: func(_ context.Context, _, _, number string, _ *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
 		if number == "42" {
 			return buildkite.Build{Number: 42, Branch: "main"}, nil, nil
@@ -465,9 +462,9 @@ func TestCompareBuildsLogEvidenceForNewlyBlockingStateChange(t *testing.T) {
 		}}, nil, nil
 	}}
 	var logJobs []string
-	logs := &MockBuildkiteLogsClient{NewReaderFunc: func(_ context.Context, _, _, _, job string, _ time.Duration, _ bool) (*buildkitelogs.ParquetReader, error) {
+	logs := &MockBuildkiteLogsClient{OpenJobLogFunc: func(_ context.Context, _, _, _, job string, _ time.Duration, _ bool) (JobLog, error) {
 		logJobs = append(logJobs, job)
-		return buildkitelogs.NewParquetReader(path), nil
+		return path, nil
 	}}
 	_, handler, _ := CompareBuilds()
 	res, _, err := handler(ContextWithDeps(context.Background(), ToolDependencies{BuildsClient: builds, JobsClient: jobs, BuildkiteLogsClient: logs}), nil, CompareBuildsArgs{BuildNumber: "42", BaselineBuildNumber: "40"})
@@ -485,16 +482,18 @@ func TestCompareBuildsLogEvidenceForNewlyBlockingStateChange(t *testing.T) {
 	}
 }
 
-func TestCompareBuildsLogAuthenticationErrors(t *testing.T) {
+func TestCompareBuildsLogErrors(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "https://api.buildkite.com/log", nil)
 	for _, tc := range []struct {
 		name         string
 		err          error
 		unauthorized bool
+		wantLogError string
 	}{
-		{"401", &buildkite.ErrorResponse{Response: &http.Response{StatusCode: http.StatusUnauthorized, Request: request}, Message: "expired token"}, true},
-		{"wrapped sentinel", fmt.Errorf("log access: %w", ErrUnauthorized), true},
-		{"403", &buildkite.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Request: request}, Message: "missing log scope"}, false},
+		{"401", &buildkite.ErrorResponse{Response: &http.Response{StatusCode: http.StatusUnauthorized, Request: request}, Message: "expired token"}, true, ""},
+		{"wrapped sentinel", fmt.Errorf("log access: %w", ErrUnauthorized), true, ""},
+		{"403", &buildkite.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Request: request}, Message: "missing log scope"}, false, "missing log scope"},
+		{"429", &buildkite.ErrorResponse{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: request, Header: http.Header{"Retry-After": {"53"}, "Ratelimit-Reset": {"12"}}}}, false, "resets in 53 seconds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			builds := &MockBuildsClient{GetFunc: func(_ context.Context, _, _, number string, _ *buildkite.BuildGetOptions) (buildkite.Build, *buildkite.Response, error) {
@@ -510,7 +509,7 @@ func TestCompareBuildsLogAuthenticationErrors(t *testing.T) {
 				}
 				return buildkite.JobsList{Items: []buildkite.Job{{ID: number, StepKey: "test", State: state}}}, nil, nil
 			}}
-			logs := &MockBuildkiteLogsClient{NewReaderFunc: func(context.Context, string, string, string, string, time.Duration, bool) (*buildkitelogs.ParquetReader, error) {
+			logs := &MockBuildkiteLogsClient{OpenJobLogFunc: func(context.Context, string, string, string, string, time.Duration, bool) (JobLog, error) {
 				return nil, tc.err
 			}}
 			_, handler, _ := CompareBuilds()
@@ -525,7 +524,7 @@ func TestCompareBuildsLogAuthenticationErrors(t *testing.T) {
 				var result BuildComparison
 				require.NoError(t, json.Unmarshal([]byte(getTextResult(t, res).Text), &result))
 				require.Equal(t, 1, result.ChangeCounts["newly_failing"])
-				require.Contains(t, result.Steps[0].Target.LogError, "missing log scope")
+				require.Contains(t, result.Steps[0].Target.LogError, tc.wantLogError)
 			}
 		})
 	}

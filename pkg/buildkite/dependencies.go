@@ -3,12 +3,16 @@ package buildkite
 import (
 	"context"
 
+	"github.com/buildkite/go-buildkite/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// FailureSummaryConfig controls server-side resource limits for failure summaries.
+// FailureSummaryConfig controls server-side limits and optional lookups for failure summaries.
 type FailureSummaryConfig struct {
-	MaxJobs int
+	MaxJobs        int
+	UICapabilities map[string]bool
+	// IncludeErrorRecords should be set only when get_job_error_tail is advertised.
+	IncludeErrorRecords bool
 }
 
 // ToolDependencies holds all client interfaces needed by tool handlers.
@@ -17,14 +21,17 @@ type ToolDependencies struct {
 	PipelinesClient             PipelinesClient
 	PipelineSchedulesClient     PipelineSchedulesClient
 	ClustersClient              ClustersClient
+	ClusterTokensClient         ClusterTokensClient
 	ClusterSecretsClient        ClusterSecretsClient
 	CacheRegistriesClient       CacheRegistriesClient
+	PackageRegistriesClient     PackageRegistriesClient
 	ClusterQueuesClient         ClusterQueuesClient
 	AgentsClient                AgentsClient
 	ArtifactsClient             ArtifactsClient
-	ReleasesClient              ReleasesClient
+	ReleasesClient              *buildkite.Client
 	AnnotationsClient           AnnotationsClient
 	OrganizationsClient         OrganizationsClient
+	RateLimitClient             RateLimitClient
 	RepositoryConnectionsClient RepositoryConnectionsClient
 	UserClient                  UserClient
 	AccessTokensClient          AccessTokenClient
@@ -33,6 +40,7 @@ type ToolDependencies struct {
 	TestRunsClient              TestRunsClient
 	TestSuitesClient            TestSuitesClient
 	TestWorkflowsClient         TestWorkflowsClient
+	TestPoolsClient             TestPoolsClient
 	TestExecutionsClient        TestExecutionsClient
 	ExecutionTraceClient        ExecutionTraceClient
 	SlowestExecutionsClient     SlowestExecutionsClient
@@ -40,6 +48,8 @@ type ToolDependencies struct {
 	TestsClient                 TestsClient
 	BuildTestsClient            BuildTestsClient
 	BuildkiteLogsClient         BuildkiteLogsClient
+	UsagesClient                UsagesClient
+	ProgramStatusClient         ProgramStatusClient
 	FailureSummary              FailureSummaryConfig
 }
 

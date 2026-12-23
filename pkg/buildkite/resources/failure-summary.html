@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Build failure summary</title>
+<style>
+  :root {
+    --bk-own-surface:#fff; --bk-own-ink:#140d30; --bk-own-ink-2:#706b8e;
+    --bk-green:#009052; --bk-violet-3:#7f3ffc; --red:#bc2948;
+    --bk-surface:var(--color-background-primary,var(--bk-own-surface));
+    --bk-ink:var(--color-text-primary,var(--bk-own-ink));
+    --bk-ink-2:var(--color-text-secondary,var(--bk-own-ink-2));
+    --bk-grid:color-mix(in srgb,var(--bk-ink) 12%,var(--bk-surface));
+    font:14px/1.5 var(--font-sans,system-ui,sans-serif);
+    background:var(--bk-surface); color:var(--bk-ink); overflow-wrap:anywhere;
+  }
+  :root[data-theme=dark] {
+    --bk-own-surface:#020618; --bk-own-ink:#fdfdff; --bk-own-ink-2:#9e9abb;
+    --bk-green:#00b368; --bk-violet-3:#9f83fe; --red:#ff8596;
+  }
+  body { margin:0 }
+  main { padding:clamp(12px,3vw,22px) }
+  h1,h2,p,pre { margin:0 }
+  h1 { font-size:16px; font-weight:600 }
+  h2 { font-size:13px; font-weight:600; margin:20px 0 8px; color:var(--bk-ink-2) }
+  p,.muted { color:var(--bk-ink-2); font-size:13px; white-space:pre-wrap }
+  .row,summary,footer,nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+  .grow { flex:1; min-width:80px }
+  .badge { font-size:12px; font-weight:600; border-radius:6px; padding:2px 8px; background:color-mix(in srgb,currentColor 10%,transparent) }
+  .bad { color:var(--red) }
+  .good { color:var(--bk-green) }
+  .other { color:var(--bk-ink-2) }
+  .active { color:var(--bk-violet-3) }
+  .bar { display:flex; overflow:hidden; border-radius:3px; height:4px; margin:14px 0 8px; gap:2px }
+  .bar span,.dot { background:currentColor }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px }
+  .legend { gap:4px 16px; font-size:12px }
+  details,article { border:1px solid var(--bk-grid); border-radius:10px; margin-top:9px }
+  :is(main,.group)>details { border-width:1px 0 0; border-radius:0; margin-top:0 }
+  :is(main,.group)>details>:is(summary,.reason,nav,.panel,footer,.group) { padding-left:0; padding-right:0 }
+  :is(main,.group)>details>:is(nav,footer) { border:0 }
+  :is(main,.group)>details>footer { padding-top:0 }
+  summary,article,.panel,footer,.group { padding:12px 14px }
+  summary,button { cursor:pointer }
+  summary { list-style:none; font-weight:600 }
+  summary::-webkit-details-marker { display:none }
+  summary:before { content:''; width:6px; height:6px; border:solid var(--bk-ink-2); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); margin-right:5px }
+  details[open]>summary:before { transform:rotate(45deg) }
+  summary:hover,button:hover { background:color-mix(in srgb,var(--bk-ink) 5%,transparent) }
+  button { font:inherit; font-size:13px; font-weight:550; color:inherit; background:none; border:1px solid var(--bk-grid); padding:6px 11px; border-radius:7px; overflow-wrap:anywhere }
+  button:disabled { opacity:.65; cursor:default }
+  .link,nav button { border:0; padding:5px 0; color:var(--bk-ink-2) }
+  .link:hover { background:none; color:var(--bk-ink) }
+  nav { gap:14px; padding:0 14px; border-bottom:1px solid var(--bk-grid) }
+  nav button { color:var(--bk-ink-2); border-radius:0; border-bottom:2px solid transparent }
+  nav [aria-pressed=true] { color:var(--bk-ink); border-color:currentColor }
+  .panel { max-height:340px; overflow:auto }
+  .panel>*+*,article p { margin-top:6px }
+  pre { font:12px/1.6 var(--font-mono,ui-monospace,monospace); background:color-mix(in srgb,var(--bk-ink) 5%,var(--bk-surface)); color:var(--bk-ink); padding:10px 12px; white-space:pre-wrap; border-radius:7px }
+  footer { border-top:1px solid var(--bk-grid); justify-content:flex-end }
+  .primary { background:var(--bk-ink); color:var(--bk-surface); border-color:transparent }
+  .primary:hover { background:color-mix(in srgb,var(--bk-ink) 85%,var(--bk-surface)) }
+  .group { padding-top:0 }
+  article { --accent:var(--red); border-left:3px solid var(--accent) }
+  article.warning { --accent:light-dark(#a36000,#ffc166) }
+  article .badge { color:var(--accent) }
+  article code { font:12px/1.6 var(--font-mono,ui-monospace,monospace) }
+  article .context { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 }
+  article h3,article ul,article ol,article pre,article .table { margin:8px 0 0; font-size:14px }
+  article ul,article ol { padding-left:20px }
+  article pre { font-size:12px }
+  article p:not(.notice) { color:inherit }
+  /* End the preview between blocks, list items or table rows. */
+  article .preview>:nth-child(n+4),article .preview>pre,article .preview>pre~*,
+  article .preview>.table~*,article .preview tr:nth-child(n+5),article .preview li:nth-child(n+7) { display:none }
+  article .preview>p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:8; overflow:hidden }
+  article p code,article li code { background:color-mix(in srgb,var(--bk-ink) 6%,transparent); padding:2px 4px; border-radius:4px }
+  article details { border:0; border-top:1px solid var(--bk-grid); border-radius:0 }
+  article summary { color:var(--bk-ink-2); font-size:13px; padding:9px 0 3px; flex-wrap:nowrap }
+  article summary:before { flex-shrink:0 }
+  article .table { overflow:auto }
+  article td details { border:0; margin:0 }
+  article td summary { padding:0; white-space:nowrap; font-size:12px }
+  article td details p { min-width:16em; overflow-wrap:anywhere }
+  article td:has(code) { min-width:9em }
+  article td { overflow-wrap:break-word }
+  article td:has(code),article td:last-child { overflow-wrap:anywhere }
+  article td:last-child:not(:first-child) { min-width:7em }
+  article table { width:100%; border-collapse:collapse; font-size:12px; text-align:left; overflow-wrap:normal }
+  article th,article td { padding:6px 9px; border-bottom:1px solid var(--bk-grid); vertical-align:top }
+  article th { background:color-mix(in srgb,var(--bk-ink) 5%,transparent) }
+  .counts { display:flex; flex-wrap:wrap; background:color-mix(in srgb,var(--bk-ink) 4%,transparent); border-radius:7px; padding:10px 0; margin:12px 0 }
+  .counts>div { flex:1 0 65px; padding:0 8px; font-size:12px }
+  .counts>div+div { border-left:1px solid var(--bk-grid) }
+  .counts strong { display:block; font-size:20px }
+  .counts .medium { color:#e29a28 }
+  .counts .low { color:#6384cf }
+  .notice { margin-top:10px }
+  .reason { padding:0 14px 8px }
+</style>
+<main>Loading build summary…</main>
+<script>
+  const main = document.querySelector('main');
+  const send = message => parent.postMessage({jsonrpc:'2.0', ...message}, '*');
+  const pending = new Map();
+  let nextId = 1, input = {}, host = {}, context = {};
+
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, {resolve, reject});
+      send({id, method, params});
+    });
+  }
+
+  function theme(changes) {
+    context = {...context, ...changes};
+    const root = document.documentElement;
+    root.dataset.theme = context.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    // Host variables may use light-dark(), which follows color-scheme.
+    root.style.colorScheme = root.dataset.theme;
+    const vars = context.styles?.variables ?? {};
+    const colors = vars['--color-background-primary'] && vars['--color-text-primary'];
+    for (const name of ['--color-background-primary','--color-text-primary','--color-text-secondary','--font-sans','--font-mono']) {
+      if (vars[name] && (colors || name.startsWith('--font'))) root.style.setProperty(name, vars[name]);
+      else root.style.removeProperty(name);
+    }
+  }
+
+  // Remove a control string only when it ends on its own line, so an unfinished
+  // one cannot hide the text after it. C1 characters are dropped on their own:
+  // in UTF-8 text they come from mis-encoded quotes and emoji, not terminals.
+  const controls = /\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b\n]*\x1b\\|\x1b\[([0-?]*[ -/]*)([@-~]?)|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+  // Overwritten progress output reads better as separate lines.
+  const lines = value => String(value ?? '').replace(/\r+\n?/g, '\n');
+  const clean = value => lines(value).replace(controls, '');
+
+  // Markdown autolinks such as <https://example.com> and <me@example.com>.
+  const autolinks = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@"'=\/]+@[^\s<>@]+)>/gi;
+  // Match only well-formed tags, so text such as <User id: 1> survives. Names
+  // are checked below, so <nil> and Vec<String> survive too. An unclosed
+  // comment stays as text, so it cannot hide what follows. No tag
+  // match crosses another '<', so incomplete tags cost one scan.
+  const tags = /<!--(?:[^<-]|-(?!->)|<(?!!--))*-->|<(?:![a-z]|\?)[^<>\n]*>|<\/?([a-z][a-z0-9:-]*)(?:\s+[a-z_:@][\w.:@-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s<>"'=`]+))?)*\s*\/?>/gi;
+  const blockNames = 'article|blockquote|dd|details|div|dl|dt|footer|h[1-6]|header|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
+  const cutTag = /<(\/?)(?:([a-z][a-z0-9:-]*)([\s\/][^<>]*)?)?…$/i;
+  const rowTag = /^(?:table|tbody|tfoot|thead|tr)$/i;
+  const blockTag = new RegExp(`^(?:br|${blockNames})$`, 'i');
+  const inlineNames = 'a|abbr|b|bdi|bdo|big|button|caption|center|cite|code|col|colgroup|del|dfn|em|figcaption|figure|font|i|iframe|img|input|ins|kbd|label|link|main|mark|meta|nav|path|picture|q|s|samp|script|small|source|span|strike|strong|style|sub|sup|svg|time|tt|u|var|video|wbr';
+  const htmlTag = new RegExp(`^(?:br|${blockNames}|${inlineNames})$`, 'i');
+  const htmlTagNames = ['br', ...blockNames.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'), ...inlineNames.split('|')];
+  const htmlTagPrefix = name => {
+    const lower = name.toLowerCase();
+    return htmlTagNames.some(tag => tag.startsWith(lower));
+  };
+  const htmlStart = new RegExp(`^ {0,3}</?(?:${blockNames})(?=[\\s/>]|$)`, 'i');
+  const listItem = /^(?:[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]|\0li\0)/;
+  const fenceStart = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})/;
+  const fenceEnd = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
+  const entities = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
+  const decoder = document.createElement('textarea');
+
+  // Set code aside before converting HTML to the same blocks as Markdown.
+  // Control characters are free to use as markers because the body has none left:
+  // NUL wraps formatting tokens, \x01 is a block, \x02 a cell and \x03 a row.
+  function annotationSource(body, shortened = false) {
+    const code = [];
+    const keep = text => `\0${code.push(text) - 1}\0`;
+
+    // Only a matching run can close an inline code span. Index the last
+    // occurrence so unmatched delimiters never rescan the rest of the text.
+    function keepSpans(text) {
+      const parts = text.split(/(`+)/);
+      const last = new Map();
+      for (let i = 1; i < parts.length; i += 2) last.set(parts[i].length, i);
+      let result = '', open = 0;
+      for (let i = 0; i < parts.length; i++) {
+        if (open) {
+          if (i % 2 === 0 || parts[i].length !== parts[open].length) continue;
+          result += keep(parts.slice(open + 1, i).join(''));
+          open = 0;
+        } else if (i % 2 && last.get(parts[i].length) > i) open = i;
+        else result += parts[i];
+      }
+      return result;
+    }
+
+    let text = '', block = [], fence = null, html = false, pre = false;
+    function flush() {
+      // Backticks are literal inside an HTML block, as in Ruby's `foo'.
+      if (block.length) text += (html ? block.join('\n') : keepSpans(block.join('\n'))) + '\n';
+      block = [];
+      html = false;
+    }
+    function endFence() {
+      text += '\0pre\0' + keep(fence.lines.join('\n')) + '\0/pre\0\n';
+      fence = null;
+    }
+    for (const line of clean(body).split('\n')) {
+      // A fence inside a quote ends with the quote.
+      if (fence?.quoted && !/^[ \t]*>/.test(line)) endFence();
+      if (fence) {
+        if (fenceEnd.exec(line)?.[1].startsWith(fence.marker)) endFence();
+        else fence.lines.push(line);
+        continue;
+      }
+      if (!pre) {
+        const match = fenceStart.exec(line);
+        if (match && (match[1][0] === '~' || !line.slice(match[0].length).includes('`'))) {
+          flush();
+          fence = {marker:match[1], quoted:match[0].includes('>'), lines:[]};
+          continue;
+        }
+        if (!line.trim()) {
+          flush();
+          text += '\n';
+          continue;
+        }
+        if (!html && (htmlStart.test(line) || listItem.test(line))) {
+          flush();
+          html = htmlStart.test(line);
+        }
+      }
+      if (html) {
+        const lower = line.toLowerCase();
+        const opened = lower.lastIndexOf('<pre'), closed = lower.lastIndexOf('</pre');
+        if (opened !== closed) pre = opened > closed;
+      }
+      block.push(line);
+    }
+    if (fence) endFence();
+    flush();
+
+    text = text.slice(0, -1);
+    // A shortened body can end inside a tag. Code is already set aside here.
+    if (shortened) {
+      text = text.replace(cutTag, (tag, slash, name, rest, offset) => {
+        if (name) return (rest ? htmlTag.test(name) : htmlTagPrefix(name)) ? '…' : tag;
+        if (slash || offset === 0 || /(?:^|[\n>])[ \t]*$/.test(text.slice(Math.max(0, offset - 64), offset))) return '…';
+        return tag;
+      });
+    }
+    text = text.replace(autolinks, '$1').replace(tags, (tag, name = '') => {
+      if (name && !htmlTag.test(name)) return tag;
+      name = name.toLowerCase();
+      if (tag[1] !== '/') {
+        if (/^h[1-6]$/.test(name)) return '\x01\0h\0';
+        if (name === 'li') return '\x01\0li\0';
+        if (name === 'summary') return '\x01\0summary\0';
+      }
+      if (name === 'summary') return '\0/summary\0\x01';
+      if (name === 'details') return tag[1] === '/' ? '\x01\0end\0\x01' : '\x01\0details\0\x01';
+      if (name === 'pre') return tag[1] === '/' ? '\0/pre\0\x01' : '\x01\0pre\0';
+      if (name === 'code') return tag[1] === '/' ? '\0/code\0' : '\0code\0';
+      if (name === 'td' || name === 'th') return tag[1] === '/' ? '' : `\x02\0${name}\0`;
+      if (rowTag.test(name)) return '\x03';
+      return blockTag.test(name) ? '\x01' : '';
+    });
+    // Keep the cells of a row on one line, however the source lays them out.
+    text = text.split('\x03').map(row => row.split('\x02').map((cell, i, all) => {
+      if (!i) return all.length > 1 ? cell.trimEnd() : cell;
+      // Preserve newlines in preformatted cells until the row has been split.
+      return cell.slice(0, 4) + cell.slice(4).replace(/\0(?:h|li)\0/g, '').trim().replace(/\x01/g, ' ').replace(/\n/g, '\x04').trim();
+    }).join('')).join('\x03');
+    const pieces = text.split(/[\x01\x03]/);
+    // Blocks start on their own line, without the blank lines of HTML source.
+    let result = '';
+    pieces.forEach((piece, i) => {
+      if (i > 0) piece = piece.replace(/^\s*\n/, '');
+      if (i < pieces.length - 1) piece = piece.trimEnd();
+      if (piece.trim()) result += (result ? '\n' : '') + piece;
+    });
+    result = result.replace(entities, entity => {
+      decoder.innerHTML = entity;
+      return clean(decoder.value);
+    });
+    return {text:result, code};
+  }
+
+  // Only create widget-owned elements. Annotation attributes and URLs never reach the DOM.
+  function annotationBody(article, note) {
+    const {text, code} = annotationSource(note.body, note.body_truncated);
+    const emoji = {fire_engine:'🚒', warning:'⚠️', x:'❌', white_check_mark:'✅', prettier:'🎨', eslint:'🔎'};
+    function inline(parent, value) {
+      // Keep link labels, including saved code spans, without trusting their destinations.
+      const parts = value.replace(/\[(\0\d+\0)\]\(https?:\/\/[^\s()]+\)/g, '$1').split(/\0(\d+|code|\/code)\0/);
+      let literal = false;
+      parts.forEach((part, i) => {
+        if (!part) return;
+        if (i % 2) {
+          if (part === 'code' || part === '/code') literal = part === 'code';
+          else add(parent, 'code', code[part]);
+        } else if (literal) add(parent, 'code', part);
+        else {
+          const label = part.replace(/\[([^\[\]\n]+)\]\(https?:\/\/[^\s()]+\)/g, '$1')
+            .replace(/:([a-z_]+):/g, (token, name) => Object.hasOwn(emoji, name) ? emoji[name] : token);
+          label.split(/\*\*([^*\n]+)\*\*/g).forEach((chunk, index) => {
+            if (chunk) add(parent, index % 2 ? 'strong' : 'span', chunk);
+          });
+        }
+      });
+    }
+
+    function preformatted(parent, block) {
+      const value = block.replace(/\0\/?(?:pre|code|h|li)\0/g, '').replace(/\0(\d+)\0/g, (_, index) => code[index]);
+      if (value.trim()) add(parent, 'pre', value);
+    }
+
+    function tableCell(row, cell) {
+      const target = add(row, cell.startsWith('\0th\0') ? 'th' : 'td');
+      const sections = [];
+      let summary, pre = false;
+      for (const [index, part] of cell.slice(4).split(/\0(details|\/?summary|\/?pre|end)\0/).entries()) {
+        const details = sections.at(-1);
+        if (index % 2 === 0) {
+          const value = part.replaceAll('\x04', '\n');
+          if (pre) preformatted(details || target, value);
+          else if (value.trim()) inline(summary || (details ? add(details, 'p') : target), value.trim());
+        } else if (part === 'details') sections.push(add(details || target, 'details'));
+        else if (part === 'summary') summary = add(details || target, 'summary');
+        else if (part === '/summary') summary = null;
+        else if (part === 'end') sections.pop();
+        else pre = part === 'pre';
+      }
+    }
+
+    const rows = text.split('\n');
+    const columns = line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+    function markdownTable(i) {
+      if (!rows[i].includes('|') || !rows[i + 1]?.includes('|')) return false;
+      const separators = columns(rows[i + 1]);
+      return separators.every(cell => /^:?-+:?$/.test(cell)) && columns(rows[i]).length === separators.length;
+    }
+    const body = add(article, 'div');
+    const sections = [];
+    let table, paragraph;
+    for (let i = 0; i < rows.length; i++) {
+      const parent = sections.at(-1) || body;
+      const line = rows[i];
+      // Group adjacent severity counts, leaving all other label/value pairs alone.
+      const counts = [];
+      let next = i;
+      while (/^(Critical|High|Medium|Low|Informational)$/.test(rows[next]) && /^(?:### |\0h\0)?\d+$/.test(rows[next + 1])) {
+        const label = rows[next++], count = rows[next++].replace(/^(?:### |\0h\0)/, '');
+        const ignored = /^\+\s*\d+ ignored$/.test(rows[next]) ? rows[next++] : '';
+        counts.push({label, count, ignored});
+      }
+      const heading = /^(?: {0,3}#{1,6}\s+|\0h\0)/.exec(line);
+      const item = listItem.exec(line);
+      const cells = line.startsWith('\0td\0') || line.startsWith('\0th\0');
+      if (!cells) table = null;
+      if (counts.length > 1) {
+        const group = add(parent, 'div', '', 'counts');
+        for (const {label, count, ignored} of counts) {
+          const stat = add(group, 'div');
+          add(stat, 'i', '', 'dot ' + ({Medium:'medium', Low:'low', Informational:'other'}[label] || 'bad'));
+          add(stat, 'span', label);
+          add(stat, 'strong', count);
+          if (ignored) add(stat, 'small', ignored, 'muted');
+        }
+        i = next - 1;
+      } else if (line === '\0details\0') {
+        sections.push(add(parent, 'details'));
+      } else if (line.startsWith('\0summary\0')) {
+        inline(add(parent, 'summary'), line.slice(9).replace(/\0\/summary\0$/, ''));
+      } else if (line === '\0end\0') {
+        sections.pop();
+      } else if (line.startsWith('\0pre\0')) {
+        let block = line;
+        while (!block.includes('\0/pre\0') && i + 1 < rows.length) block += '\n' + rows[++i];
+        preformatted(parent, block);
+      } else if (heading) {
+        const text = line.slice(heading[0].length);
+        if (text.trim()) inline(add(parent, 'h3'), text);
+      } else if (item) {
+        const ordered = /\d/.test(item[0]);
+        const items = [line];
+        while (listItem.test(rows[i + 1]) && /^\s*\d/.test(rows[i + 1]) === ordered) items.push(rows[++i]);
+        // Mixed signs in failure output usually describe a diff.
+        if (items.some(s => /^\s*-/.test(s)) && items.some(s => /^\s*\+/.test(s))) {
+          inline(add(parent, 'p'), items.join('\n'));
+        } else {
+          const list = add(parent, ordered ? 'ol' : 'ul');
+          if (ordered) list.start = parseInt(item[0], 10);
+          for (const entry of items) {
+            const text = entry.replace(listItem, '');
+            if (text.trim()) inline(add(list, 'li'), text);
+          }
+          if (!list.children.length) list.remove();
+        }
+      } else if (cells) {
+        table ??= add(add(parent, 'div', '', 'table'), 'table');
+        const row = add(table, 'tr');
+        for (const cell of line.split(/(?=\0t[dh]\0)/)) tableCell(row, cell);
+      } else if (markdownTable(i)) {
+        const grid = add(add(parent, 'div', '', 'table'), 'table');
+        const header = add(grid, 'tr');
+        for (const cell of columns(line)) inline(add(header, 'th'), cell);
+        i++;
+        while (rows[i + 1]?.includes('|')) {
+          const row = add(grid, 'tr');
+          for (const cell of columns(rows[++i])) {
+            const target = add(row, 'td');
+            // The byte limit can cut a linked code label before its closing backtick.
+            if (note.body_truncated && /^\[`[^`]+…$/.test(cell)) add(target, 'code', cell.slice(2));
+            else inline(target, cell);
+          }
+        }
+      } else if (line.trim() || paragraph) {
+        paragraph ??= add(parent, 'p');
+        inline(paragraph, (paragraph.children.length ? '\n' : '') + line);
+        continue;
+      }
+      paragraph = null;
+    }
+    const hasContent = node => Boolean(node.textContent.replace(/[…\s]/g, ''));
+    function pruneTrailing(container, isRoot = false) {
+      while (container.lastElementChild) {
+        const node = container.lastElementChild;
+        const tag = node.tagName;
+        if (tag === 'DETAILS') {
+          pruneTrailing(node);
+          const summary = [...node.children].find(child => child.tagName === 'SUMMARY');
+          const bodyHasContent = [...node.children].some(child => child !== summary && hasContent(child));
+          if (bodyHasContent) break;
+          if (isRoot && container.children.length === 1 && summary && hasContent(summary)) {
+            const p = add(container, 'p');
+            p.append(...summary.children);
+            node.remove();
+            break;
+          }
+          node.remove();
+        } else if (tag === 'DIV' && node.className === 'table') {
+          const table = node.children[0];
+          if (table) pruneTrailing(table);
+          const rows = table ? [...table.children] : [];
+          const hasData = rows.some(row => [...row.children].some(cell => cell.tagName === 'TD'));
+          if (rows.length && hasData) break;
+          node.remove();
+        } else if (tag === 'TR') {
+          if (node.lastElementChild) pruneTrailing(node.lastElementChild);
+          if (hasContent(node)) break;
+          node.remove();
+        } else if (tag === 'UL' || tag === 'OL') {
+          pruneTrailing(node);
+          if (node.children.length) break;
+          node.remove();
+        } else if ((tag === 'LI' || tag === 'PRE' || tag === 'H3') && !hasContent(node)) {
+          node.remove();
+        } else break;
+      }
+    }
+    if (note.body_truncated) pruneTrailing(body, true);
+    const hasDetails = node => node.tagName === 'DETAILS' || [...node.children].some(hasDetails);
+    const fullHeight = body.clientHeight;
+    if (!hasDetails(body) && fullHeight > 224) {
+      body.className = 'preview';
+      if (fullHeight > body.clientHeight + 1) {
+        const label = body.firstElementChild.tagName === 'PRE' ? 'Show code' : 'Show more';
+        const toggle = button(article, label, node => {
+          const expand = body.className === 'preview';
+          body.className = expand ? '' : 'preview';
+          node.textContent = expand ? 'Show less' : label;
+          node.setAttribute('aria-expanded', String(expand));
+        }, 'link');
+        toggle.setAttribute('aria-expanded', 'false');
+      } else body.className = '';
+    }
+  }
+
+  const palette = ['light-dark(#706b8e,#918da6)','light-dark(#bc2948,#ff889d)','light-dark(#007a45,#62e7a8)','light-dark(#8a5a00,#ffda82)','light-dark(#2459c4,#94bbff)','light-dark(#7a35c9,#d2aaff)','light-dark(#00727c,#78e6ed)','inherit'];
+
+  function logText(pre, value) {
+    let color = '', start = 0;
+    value = lines(value);
+    pre.replaceChildren();
+    function write(text) {
+      if (!text) return;
+      const span = document.createElement('span');
+      span.style.color = color;
+      span.textContent = text;
+      pre.append(span);
+    }
+    for (const match of value.matchAll(controls)) {
+      write(value.slice(start, match.index));
+      start = match.index + match[0].length;
+      if (match[2] !== 'm') continue;
+      const codes = match[1].split(';').map(Number);
+      for (let i = 0; i < codes.length; i++) {
+        const code = codes[i];
+        if (code === 38 || code === 48 || code === 58) {
+          // Indexed and RGB components can themselves look like SGR commands.
+          if (codes[i+1] === 5) i += 2;
+          else if (codes[i+1] === 2) i += 4;
+          else break;
+        } else if (code === 0 || code === 39) color = '';
+        else if (code >= 30 && code <= 37) color = palette[code-30];
+        else if (code >= 90 && code <= 97) color = palette[code-90];
+      }
+    }
+    write(value.slice(start));
+  }
+
+  function add(parent, tag, text, cls = '') {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = clean(text);
+    parent.append(node);
+    return node;
+  }
+
+  function button(parent, label, run, cls) {
+    const node = add(parent, 'button', label, cls);
+    node.onclick = () => run(node);
+    return node;
+  }
+
+  function link(parent, label, url) {
+    if (!host.openLinks || !url || url.endsWith('…') || !URL.canParse(url) || new URL(url).protocol !== 'https:') return;
+    button(parent, label + ' ↗', async node => {
+      try { await request('ui/open-link', {url}); }
+      catch { node.textContent = 'Could not open link'; }
+    }, 'link');
+  }
+
+  function tone(state) {
+    if (state === 'passed') return 'good';
+    if (['failed','timed_out','expired','failing'].includes(state)) return 'bad';
+    if (['running','scheduled'].includes(state)) return 'active';
+    return 'other';
+  }
+
+  function header(build) {
+    const row = add(main, 'div', '', 'row');
+    add(row, 'h1', `${build.pipeline_slug || input.pipeline_slug || 'Build'} #${build.number}`);
+    add(row, 'span', build.state, 'badge ' + tone(build.state));
+    add(row, 'span', '', 'grow');
+    link(row, 'Open build', build.web_url);
+    add(main, 'p', [build.branch, build.commit?.slice(0,8), build.message?.split(/[\r\n]/)[0]].filter(Boolean).join('  ·  '));
+    const counts = build.job_state_counts;
+    const states = Object.entries(counts?.states ?? {}).filter(([state,n]) => state !== 'broken' && n > 0);
+    if (!states.length) return;
+    const bar = add(main, 'div', '', 'bar');
+    const legend = add(main, 'div', '', 'row legend');
+    const total = states.reduce((sum, [,count]) => sum + count, 0);
+    add(legend, 'strong', `${total} ${total === 1 ? 'job' : 'jobs'}`);
+    for (const [state, count] of states) {
+      add(bar, 'span', '', tone(state)).style.flexGrow = count;
+      const label = add(legend, 'span', `${count} ${state.replaceAll('_',' ')}`);
+      label.prepend(add(label, 'i', '', 'dot ' + tone(state)));
+    }
+  }
+
+  const callTool = (name, args) => request('tools/call', {name, arguments:args});
+
+  const entriesText = entries => (entries ?? []).map(entry => entry.c).join('\n');
+  function logs(panel, job, args, caps) {
+    if (job.trigger_failed_reason) return add(panel, 'div', job.trigger_failed_reason);
+    if (job.state === 'expired') return add(panel, 'p', 'This job expired before it ran. No log is available.');
+    const pre = add(panel, 'pre');
+    logText(pre, entriesText(job.log_tail) || job.log_error || 'No log output in this snapshot.');
+    const status = add(panel, 'p', job.log_truncated || job.log_content_truncated ? 'Partial log' : '');
+    status.role = 'status';
+    const errorTail = caps.get_job_error_tail && (job.error_tail_available || !caps.tail_logs);
+    if (!args || !host.serverTools || !(errorTail || caps.tail_logs)) return;
+    button(panel, 'Load more logs', async node => {
+      node.disabled = true;
+      status.textContent = 'Loading…';
+      try {
+        const result = errorTail ? await callTool('get_job_error_tail', {...args, bytes:65536})
+                                 : await callTool('tail_logs', {...args, tail:500});
+        const data = JSON.parse(result.content[0].text);
+        const text = errorTail ? data.log?.content : entriesText(data.entries);
+        if (text) {
+          logText(pre, text);
+          panel.scrollTop = panel.scrollHeight;
+        }
+        status.textContent = text ? (errorTail ? 'Error log' : `Last ${data.entries.length} entries`) : 'No additional log output.';
+        node.remove();
+      } catch (error) {
+        status.textContent = clean(error.message);
+        node.disabled = false;
+      }
+    });
+  }
+
+  function tests(panel, job) {
+    for (const test of job.failed_tests ?? []) {
+      const row = add(panel, 'div', '', 'row');
+      add(row, 'strong', [test.scope, test.name || test.test_id].filter(Boolean).join(' '), 'grow');
+      link(row, 'Test Engine', test.web_url);
+      add(panel, 'p', test.location || test.file_name);
+      const lines = [test.failure_reason];
+      for (const detail of test.failure_expanded ?? []) lines.push(...(detail.expanded ?? []), ...(detail.backtrace ?? []));
+      if (lines.some(Boolean)) add(panel, 'pre', lines.filter(Boolean).join('\n'));
+      if (test.content_truncated || test.failure_detail_status) add(panel, 'p', 'Failure details are incomplete.');
+    }
+    if (job.failed_tests_hint) add(panel, 'p', job.failed_tests_hint);
+    else if (!job.failed_tests?.length) add(panel, 'p', 'No Test Engine failures in this snapshot. Check the log.');
+    if (job.failed_tests_truncated) add(panel, 'p', 'Some failed tests are not shown.');
+  }
+
+  function artifacts(panel, job) {
+    for (const file of job.artifacts ?? []) {
+      const row = add(panel, 'div', '', 'row');
+      add(row, 'code', file.path || file.id, 'grow');
+      if (file.file_size) add(row, 'span', `${file.file_size.toLocaleString()} bytes`, 'muted');
+    }
+    if (!job.artifacts?.length) add(panel, 'p', 'No artifacts in this snapshot.');
+    if (job.artifacts_truncated) add(panel, 'p', 'Some artifacts are not shown.');
+  }
+
+  function actions(card, job, args, caps) {
+    const retry = caps.retry_job && host.serverTools && ['failed','timed_out','canceled','expired'].includes(job.state);
+    const ask = caps.ask_to_fix && host.message?.text;
+    if (!args || !(retry || ask)) return;
+    const row = add(card, 'footer');
+    const status = add(row, 'p', '', 'grow');
+    status.role = 'status';
+    if (retry) {
+      const controls = add(row, 'div', '', 'row');
+      function reset() {
+        controls.replaceChildren();
+        button(controls, 'Retry job', () => {
+          status.textContent = 'Retry this job?';
+          controls.replaceChildren();
+          button(controls, 'Cancel', () => { status.textContent = ''; reset(); });
+          button(controls, 'Confirm retry', async () => {
+            controls.replaceChildren();
+            status.textContent = 'Requesting retry…';
+            try {
+              await callTool('retry_job', args);
+              status.textContent = 'Retry requested. This snapshot will not update.';
+            } catch (error) {
+              status.textContent = clean(error.message);
+              reset();
+            }
+          }, 'bad');
+        });
+      }
+      reset();
+    }
+    if (ask) button(row, 'Ask to fix', async node => {
+      node.disabled = true;
+      try {
+        const text = `Diagnose and fix the failure for this Buildkite job: ${JSON.stringify(args)}.`;
+        await request('ui/message', {role:'user', content:[{type:'text', text}]});
+        node.textContent = 'Request sent';
+      } catch (error) {
+        status.textContent = clean(error.message);
+        node.disabled = false;
+      }
+    }, 'primary');
+  }
+
+  function jobCard(parent, job, caps, open) {
+    const card = add(parent, 'details');
+    const title = add(card, 'summary');
+    add(title, 'span', job.name || job.step_key || job.id, 'grow');
+    if (job.exit_status != null) add(title, 'span', `Exit ${job.exit_status}`, 'muted');
+    else if (job.promised_exit_status != null) add(title, 'span', `Will fail with exit ${job.promised_exit_status}`, 'bad');
+    add(title, 'span', job.state.replaceAll('_',' '), 'badge ' + tone(job.state));
+    card.open = open;
+    const args = input.org_slug && input.pipeline_slug && input.build_number && job.id ? {
+      org_slug:input.org_slug, pipeline_slug:input.pipeline_slug, build_number:input.build_number, job_id:job.id
+    } : null;
+    if (job.signal_reason) add(card, 'p', `Signal reason: ${job.signal_reason.replaceAll('_',' ')}`, 'reason');
+    if (job.error_record?.message) add(card, 'p', [job.error_record.app, job.error_record.message].filter(Boolean).join(': '), 'reason');
+    const nav = add(card, 'nav');
+    const tabs = [];
+    function select(index) {
+      tabs.forEach(({button, panel}, i) => {
+        button.setAttribute('aria-pressed', i === index);
+        panel.hidden = i !== index;
+      });
+    }
+    const labels = [`Tests (${job.failed_tests?.length ?? 0})`, job.trigger_failed_reason ? 'Failure' : 'Log tail', `Artifacts (${job.artifacts?.length ?? 0})`];
+    [tests, logs, artifacts].forEach((render, index) => {
+      const panel = add(card, 'div', '', 'panel');
+      render(panel, job, args, caps);
+      tabs.push({button:button(nav, labels[index], () => select(index)), panel});
+    });
+    select(job.failed_tests?.length ? 0 : 1);
+    actions(card, job, args, caps);
+  }
+
+  function parse(result) {
+    try {
+      const data = JSON.parse(result.content[0].text);
+      return data.build ? data : null;
+    } catch { return null; }
+  }
+
+  // A host can replace a large result with a notice, such as a file path. The
+  // notice is not JSON, so request a shorter summary directly from the server.
+  async function show(result) {
+    if (result.isError) {
+      main.textContent = clean(result.content?.[0]?.text || 'Build summary unavailable.');
+      return;
+    }
+    let data = parse(result), reason = 'The host did not supply the full result. Request a smaller content_limit_bytes.';
+    if (!data && host.serverTools && input.build_number) {
+      main.textContent = 'Loading a shorter build summary…';
+      for (const limit of [65536, 20000]) {
+        try {
+          result = await callTool('get_build_failure_summary', {
+            ...input, content_limit_bytes:Math.min(input.content_limit_bytes || limit, limit)
+          });
+          data = parse(result);
+          if (data) break;
+        } catch (error) {
+          reason = error.message;
+        }
+      }
+    }
+    if (!data) {
+      main.textContent = clean(`Could not read the build summary. ${reason}`);
+      return;
+    }
+    try { render(result, data); }
+    catch (error) { main.textContent = clean(`Could not display the build summary. ${error.message}`); }
+  }
+
+  function render(result, data) {
+    main.replaceChildren();
+    const caps = result._meta?.ui_capabilities ?? {};
+    header(data.build);
+    if (data.jobs_truncated || data.annotations_truncated || data.content_truncated) add(main, 'p', 'This snapshot omits some results.', 'notice');
+    for (const warning of data.warnings ?? []) add(main, 'p', warning, 'notice');
+    const soft = [], skipped = [], blocking = [];
+    for (const job of data.jobs ?? []) {
+      if (job.state === 'broken') continue;
+      if (job.soft_failed) soft.push(job);
+      else if (['waiting_failed','blocked_failed','unblocked_failed'].includes(job.state)) skipped.push(job);
+      else blocking.push(job);
+    }
+    if (blocking.length) add(main, 'h2', `Problem jobs (${blocking.length})`);
+    else add(main, 'p', 'No blocking jobs in this snapshot.', 'notice');
+    blocking.forEach((job, i) => jobCard(main, job, caps, i === 0));
+    for (const [label, jobs] of [['Soft-failed', soft], ['Never ran', skipped]]) {
+      if (!jobs.length) continue;
+      const group = add(main, 'details');
+      add(group, 'summary', `${label} (${jobs.length})`);
+      const list = add(group, 'div', '', 'group');
+      for (const job of jobs) {
+        if (jobs === soft) jobCard(list, job, caps, false);
+        else add(list, 'p', `${job.name || job.id} · ${job.state.replaceAll('_',' ')}`);
+      }
+    }
+    if (data.annotations?.length) add(main, 'h2', `Annotations (${data.annotations.length})`);
+    for (const note of data.annotations ?? []) {
+      const article = add(main, 'article', '', note.style === 'warning' ? 'warning' : '');
+      const meta = add(article, 'div', '', 'row');
+      if (note.style) add(meta, 'span', note.style === 'warning' ? '⚠ Warning' : '⊗ Error', 'badge');
+      if (note.context) {
+        const label = note.context.replace(/([a-f\d]{8})[a-f\d]{24,}([a-f\d]{6})$/i, '$1…$2');
+        add(meta, 'code', label, 'muted context').title = clean(note.context);
+      }
+      annotationBody(article, note);
+      if (note.body_truncated) {
+        add(article, 'p', 'This annotation is shortened. Open the build to see all of it.', 'notice active');
+        link(article, 'Open build', data.build.web_url);
+      }
+    }
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.jsonrpc !== '2.0') return;
+    const {id, method, params, result, error} = event.data;
+    if (!method && pending.has(id)) {
+      const {resolve, reject} = pending.get(id);
+      pending.delete(id);
+      if (error || result?.isError) reject(new Error(error?.message || result?.content?.[0]?.text || 'Request denied.'));
+      else resolve(result);
+    } else if (method === 'ui/notifications/tool-input') {
+      input = params.arguments;
+      main.textContent = 'Loading build summary…';
+    } else if (method === 'ui/notifications/tool-result') {
+      show(params);
+    } else if (method === 'ui/notifications/host-context-changed') theme(params);
+    else if (method === 'ui/notifications/tool-cancelled') main.textContent = 'Build summary canceled.';
+    else if (method === 'ping' || method === 'ui/resource-teardown') send({id, result:{}});
+  });
+  theme({});
+  request('ui/initialize', {
+    protocolVersion:'2026-01-26', appInfo:{name:'Buildkite Failure Summary', version:'1.0.0'},
+    appCapabilities:{availableDisplayModes:['inline']}
+  }).then(result => {
+    host = result.hostCapabilities ?? {};
+    theme(result.hostContext);
+    send({method:'ui/notifications/initialized', params:{}});
+    new ResizeObserver(([entry]) => send({method:'ui/notifications/size-changed', params:{
+      width:Math.ceil(entry.contentRect.width), height:Math.ceil(entry.contentRect.height)
+    }})).observe(document.body);
+  }).catch(() => { main.textContent = 'Could not connect to the host.'; });
+</script>
+</html>

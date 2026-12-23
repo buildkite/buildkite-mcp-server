@@ -454,6 +454,7 @@ run_cursor() {
             '.mcpServers |= with_entries(
                .value.env.BUILDKITE_API_TOKEN = "${env:BUILDKITE_API_TOKEN}"
                | .value.env.BUILDKITE_REQUEST_LOG = "${env:BUILDKITE_REQUEST_LOG}"
+               | .value.env.BUILDKITE_TOOLSETS = "${env:BUILDKITE_TOOLSETS}"
                | .value.command |= (if startswith("./") then $cwd + ltrimstr(".") else . end))' \
             "$mcp_src" > .cursor/mcp.json
         # Diff hygiene, not a security control (the file holds no secret):
@@ -524,7 +525,7 @@ run_cursor_cloud() {
 run_entry() {
     local entry="$1"
     local ENTRY_ID AGENT MODEL PROMPT_NAME SCENARIO_ID MCP_VERSION SETUP COMPARE_BASE COMPARE_TARGET TOKEN_ENV KILL_AGENT_ON_COMPLETE ENTRY_EVALUATOR
-    local MODE MODE_PARAMS
+    local MODE MODE_PARAMS ENTRY_TOOLSETS="all"
     ENTRY_ID=$(jq -r '.id'                    <<<"$entry")
     ENTRY_EVALUATOR="${EVALUATOR:-$(jq -r '.evaluator // "klaren"' <<<"$entry")}"
     case "$ENTRY_EVALUATOR" in
@@ -547,7 +548,7 @@ run_entry() {
         case "$AGENT" in
             cursor)       MODEL="composer" ;;
             cursor-cloud) ;;
-            *)            MODEL="claude-opus-4-8" ;;
+            *)            MODEL="claude-opus-5-5" ;;
         esac
     fi
     PROMPT_NAME=$(jq -r '.prompt'             <<<"$entry")
@@ -606,7 +607,14 @@ run_entry() {
     fi
     local KNOWN_PARAMS UNKNOWN_PARAMS
     case "$MODE" in
-        mcp) KNOWN_PARAMS='[]' ;;
+        mcp)
+            KNOWN_PARAMS='["toolsets"]'
+            ENTRY_TOOLSETS="$(jq -r '.toolsets // "all"' <<<"$MODE_PARAMS")"
+            if [[ ! "$ENTRY_TOOLSETS" =~ ^[a-z_]+(,[a-z_]+)*$ ]]; then
+                echo "WARNING: entry '$ENTRY_ID' has invalid mode_params.toolsets '$ENTRY_TOOLSETS' (want comma-separated toolset names, e.g. user,builds,logs); skipping." >&2
+                return 0
+            fi
+            ;;
         cli)
             KNOWN_PARAMS='["download_url","org_slug"]'
             # cursor-cloud runs in Cursor's VM: the bk install below happens
@@ -697,6 +705,16 @@ run_entry() {
         # kong's --version prints the build's version ("dev" for source builds,
         # hence MCP_SOURCE_SHA alongside it).
         MCP_SERVER_VERSION="$("$MCP_SERVER_BIN" --version 2>/dev/null | head -n1 || true)"
+        # An unknown toolset name stops the server at startup, and the agent
+        # would carry on without it. Check the names with the server itself,
+        # which exits at once on empty stdin and needs no network.
+        local TOOLSETS_ERR
+        if [[ "$ENTRY_TOOLSETS" != "all" ]] \
+                && ! TOOLSETS_ERR="$(BUILDKITE_TOOLSETS="$ENTRY_TOOLSETS" BUILDKITE_API_TOKEN=unused \
+                    BUILDKITE_REQUEST_LOG= "$MCP_SERVER_BIN" stdio </dev/null 2>&1 >/dev/null)"; then
+            echo "WARNING: entry '$ENTRY_ID': the MCP server failed to start with mode_params.toolsets '$ENTRY_TOOLSETS' ($(tail -n1 <<<"$TOOLSETS_ERR")); skipping." >&2
+            return 0
+        fi
         BK_STUB_DIR="$HOME/.eval-bk-cli/$RUN_KEY/stub"
         install_bk_stub "$BK_STUB_DIR"
     fi
@@ -754,7 +772,8 @@ run_entry() {
     # --- Scenario setup -----------------------------------------------------
     # setup bash runs in the eval-repo clone (cwd); it may push branches, etc.
     # It exposes values to the prompt by appending KEY=VALUE lines to
-    # $SCENARIO_VARS_FILE.
+    # $SCENARIO_VARS_FILE. EVAL_SCRIPTS_DIR points at this harness's scripts,
+    # since the clone's own evals/scripts may be a different version.
     local SCENARIO_VARS_FILE; SCENARIO_VARS_FILE="$(mktemp)"
     if [[ -n "$SETUP" ]]; then
         echo "--- :gear: [$ENTRY_ID] scenario setup"
@@ -764,6 +783,7 @@ run_entry() {
         # failed fetch/checkout/push and exit 0.
         if ! env ENTRY_ID="$ENTRY_ID" DATETIME="$DATETIME" ORG_SLUG="$ORG_SLUG" \
                  PIPELINE_SLUG="$PIPELINE_SLUG" SCENARIO_VARS_FILE="$SCENARIO_VARS_FILE" \
+                 EVAL_SCRIPTS_DIR="$SCRIPT_DIR" \
                  bash -euo pipefail -c "$SETUP"; then
             # A failure, not a skip: setup does real work (fetch/checkout/push),
             # so a transient or auth failure must fail the entry, not green it.
@@ -840,7 +860,7 @@ run_entry() {
     [[ -n "$BK_SHIM_DIR" ]] && AGENT_PATH="$BK_SHIM_DIR:$AGENT_PATH"
     if ! BUILDKITE_API_TOKEN="$ENTRY_TOKEN" EVAL_MODE="$MODE" PATH="$AGENT_PATH" \
             BUILDKITE_ORGANIZATION_SLUG="$AGENT_ORG" BK_TELEMETRY=false \
-            BUILDKITE_REQUEST_LOG="$REQUEST_LOG" \
+            BUILDKITE_REQUEST_LOG="$REQUEST_LOG" BUILDKITE_TOOLSETS="$ENTRY_TOOLSETS" \
             run_agent "$AGENT" "$RENDERED" "$MODEL" "$LOG"; then
         echo "ERROR: [$ENTRY_ID] agent run failed; skipping audit/bundle/compare for this entry (log: $LOG)" >&2
         return 1
@@ -1178,15 +1198,43 @@ if [[ -n "${DOT_IDS// }" ]]; then
     exit 1
 fi
 
+# In CI each entry is its own Buildkite parallel job (the step's first job sets
+# its parallelism to the entry count): job N runs entry N. Without
+# BUILDKITE_PARALLEL_JOB (local runs) every entry runs sequentially.
+if [[ -n "${BUILDKITE_PARALLEL_JOB:-}" ]]; then
+    if ! [[ "$BUILDKITE_PARALLEL_JOB" =~ ^[0-9]+$ ]]; then
+        echo "babystand: BUILDKITE_PARALLEL_JOB must be a non-negative integer (got '$BUILDKITE_PARALLEL_JOB')." >&2
+        exit 1
+    fi
+    # Force base 10 so a value like 08 isn't read as invalid octal.
+    JOB_INDEX=$((10#$BUILDKITE_PARALLEL_JOB))
+    if [[ "$JOB_INDEX" -ge "$ENTRY_COUNT" ]]; then
+        echo "NOTICE: parallel job $BUILDKITE_PARALLEL_JOB has no matrix entry (matrix has $ENTRY_COUNT entries); nothing to run." >&2
+        exit 0
+    fi
+    # The first job still reports a count of 1: it was created before it grew
+    # the step to one job per entry.
+    if [[ -n "${BUILDKITE_PARALLEL_JOB_COUNT:-}" && "$BUILDKITE_PARALLEL_JOB_COUNT" != "1" \
+            && "$BUILDKITE_PARALLEL_JOB_COUNT" != "$ENTRY_COUNT" ]]; then
+        echo "WARNING: parallelism ($BUILDKITE_PARALLEL_JOB_COUNT) and matrix size ($ENTRY_COUNT) disagree." >&2
+    fi
+    echo "*** Parallel job $((JOB_INDEX + 1))/${BUILDKITE_PARALLEL_JOB_COUNT:-?} -> entry '$(jq -r ".[$JOB_INDEX].id" <<<"$MATRIX_JSON")'"
+    INDICES="$JOB_INDEX"
+else
+    INDICES="$(seq 0 $((ENTRY_COUNT - 1)))"
+fi
+
 FAILED_ENTRIES=0
-for i in $(seq 0 $((ENTRY_COUNT - 1))); do
+RAN_ENTRIES=0
+for i in $INDICES; do
     entry="$(jq -c ".[$i]" <<<"$MATRIX_JSON")"
+    RAN_ENTRIES=$((RAN_ENTRIES + 1))
     # Never let one entry abort the rest of the matrix — but count failures so
     # the build still goes red at the end.
     run_entry "$entry" || { FAILED_ENTRIES=$((FAILED_ENTRIES + 1)); echo "WARNING: entry index $i failed" >&2; }
 done
 
 if [[ "$FAILED_ENTRIES" -gt 0 ]]; then
-    echo "babystand: $FAILED_ENTRIES of $ENTRY_COUNT matrix entries failed" >&2
+    echo "babystand: $FAILED_ENTRIES of $RAN_ENTRIES matrix entries failed" >&2
     exit 1
 fi

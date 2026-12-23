@@ -82,7 +82,7 @@ type Report struct {
 func Build(maxToolTokens int) (Report, error) {
 	r := Report{CharsPerToken: CharsPerToken, MaxToolTokens: maxToolTokens}
 
-	all := toolsets.CreateBuiltinToolsets()
+	all := toolsets.CreateBuiltinToolsetsWithRateLimit()
 	names := make([]string, 0, len(all))
 	for name := range all {
 		names = append(names, name)
@@ -121,6 +121,10 @@ func Build(maxToolTokens int) (Report, error) {
 			}
 			seen[t.Name] = true
 			r.Tools = append(r.Tools, t)
+			// Opt-in toolsets aren't part of a default deployment.
+			if slices.Contains(toolsets.OptInToolsets, name) {
+				continue
+			}
 			r.Totals.All.Tools++
 			r.Totals.All.ToolTokens += t.Tokens
 			if t.ReadOnly {

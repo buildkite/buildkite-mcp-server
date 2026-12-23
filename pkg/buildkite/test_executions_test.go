@@ -2,6 +2,7 @@ package buildkite
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -252,6 +253,37 @@ func TestGetFailedExecutions(t *testing.T) {
 	assert.Contains(textContent.Text, "Assertion failed")
 	assert.Contains(textContent.Text, "Timeout")
 	requireJSONPathEqual(t, textContent.Text, `<https://api.buildkite.com/v2/analytics/organizations/org/suites/suite1/runs/run1/failed_executions?page=2>; rel="next"`, "headers", "Link")
+}
+
+func TestGetFailedExecutionsKeepsPlainText(t *testing.T) {
+	client := &MockTestExecutionsClient{
+		GetFailedExecutionsFunc: func(context.Context, string, string, string, *buildkite.FailedExecutionsOptions) ([]buildkite.FailedExecution, *buildkite.Response, error) {
+			return []buildkite.FailedExecution{{
+				TestName:      "Array<String> isn't empty",
+				FailureReason: "\x1b[31mundefined method 'foo' for #<User id: 1>\x1b[0m\u200b",
+				FailureExpanded: []buildkite.FailureExpanded{{
+					Expanded:  []string{"\x1b[32m- it's <b>bold</b>\x1b[0m"},
+					Backtrace: []string{"a_spec.rb:1:in <top (required)>"},
+				}},
+			}}, &buildkite.Response{Response: &http.Response{Header: http.Header{}}}, nil
+		},
+	}
+	ctx := ContextWithDeps(context.Background(), ToolDependencies{TestExecutionsClient: client})
+	_, handler, _ := GetFailedTestExecutions()
+	result, _, err := handler(ctx, createMCPRequest(t, map[string]any{}), GetFailedTestExecutionsArgs{})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+
+	var page PaginatedResult[buildkite.FailedExecution]
+	require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &page))
+	require.Len(t, page.Items, 1)
+	execution := page.Items[0]
+	require.Equal(t, "Array<String> isn't empty", execution.TestName)
+	require.Equal(t, "undefined method 'foo' for #<User id: 1>", execution.FailureReason)
+	require.Equal(t, []buildkite.FailureExpanded{{
+		Expanded:  []string{"- it's <b>bold</b>"},
+		Backtrace: []string{"a_spec.rb:1:in <top (required)>"},
+	}}, execution.FailureExpanded)
 }
 
 func TestGetFailedExecutionsWithError(t *testing.T) {
