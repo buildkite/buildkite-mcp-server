@@ -31,9 +31,33 @@ type publicIncident struct {
 		Name string `json:"name"`
 	} `json:"components,omitempty"`
 	Updates []struct {
+		Created time.Time `json:"created_at,omitzero"`
 		Display time.Time `json:"display_at,omitzero"`
 		Body    string    `json:"body"`
 	} `json:"incident_updates"`
+}
+
+func (report *publicIncident) matchesWindow(from, to time.Time) bool {
+	within := func(t time.Time) bool { return !t.IsZero() && !t.Before(from) && !t.After(to) }
+	if within(report.Created) || within(report.Started) || within(report.Resolved) {
+		return true
+	}
+
+	// Retrospectives can be published after recovery. Match publication times
+	// individually, without extending the incident beyond its resolution.
+	start := report.Started
+	if start.IsZero() || (!report.Resolved.IsZero() && start.After(report.Resolved)) {
+		start = report.Created
+	}
+	for _, update := range report.Updates {
+		if within(update.Created) || within(update.Display) {
+			return true
+		}
+		if !update.Display.IsZero() && update.Display.Before(start) {
+			start = update.Display
+		}
+	}
+	return !start.IsZero() && !start.After(to) && (report.Resolved.IsZero() || !report.Resolved.Before(from))
 }
 
 type incidentSource struct {
@@ -72,23 +96,7 @@ func readIncidents(ctx context.Context, client *http.Client, host string, from, 
 		if source.Oldest.IsZero() || report.Created.Before(source.Oldest) {
 			source.Oldest = report.Created
 		}
-		// A retrospective can be created after resolution. Update times help find
-		// candidates; only the publisher's account establishes actual impact.
-		first, last := report.Created, report.Created
-		include := func(t time.Time) {
-			if !t.IsZero() && t.Before(first) {
-				first = t
-			}
-			if t.After(last) {
-				last = t
-			}
-		}
-		include(report.Started)
-		include(report.Resolved)
-		for _, update := range report.Updates {
-			include(update.Display)
-		}
-		if first.After(to.Add(time.Hour)) || (!report.Resolved.IsZero() && last.Before(from.Add(-time.Hour))) {
+		if !report.matchesWindow(from.Add(-time.Hour), to.Add(time.Hour)) {
 			continue
 		}
 		report.URL = "https://" + host + "/incidents/" + url.PathEscape(report.ID)

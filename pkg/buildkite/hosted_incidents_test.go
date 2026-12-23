@@ -39,6 +39,42 @@ func TestHostedIncidentWindow(t *testing.T) {
 	require.Equal(t, []publicIncident{}, missing.Reports)
 }
 
+func TestHostedIncidentRetrospectives(t *testing.T) {
+	const feed = `{"incidents":[
+		{"id":"backdated","created_at":"2026-10-19T15:45:00Z","started_at":"2026-10-19T15:45:00Z","resolved_at":"2026-10-19T15:45:00Z",
+		 "incident_updates":[{"display_at":"2026-10-19T15:45:00Z","created_at":"2026-10-19T17:39:44.928Z"}]},
+		{"id":"published-late","created_at":"2026-11-16T17:19:37Z","resolved_at":"2026-11-16T09:20:00Z",
+		 "incident_updates":[{"display_at":"2026-11-16T09:20:00Z","created_at":"2026-11-16T17:19:37Z"},
+		                     {"display_at":"2026-11-16T08:00:00Z","created_at":"2026-11-16T17:19:37Z"},
+		                     {"display_at":"2026-11-16T02:10:00Z","created_at":"2026-11-16T17:19:37Z"},
+		                     {"display_at":"2026-11-16T00:56:00Z","created_at":"2026-11-16T17:19:37Z"}]},
+		{"id":"inverted","created_at":"2026-09-28T01:30:00Z","started_at":"2026-09-30T06:30:46.969Z","resolved_at":"2026-09-28T01:30:00Z",
+		 "incident_updates":[{"display_at":"2026-09-28T01:30:00Z","created_at":"2026-09-30T06:30:47.115Z"}]}
+	]}`
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(feed))}, nil
+	})}
+	for _, tc := range []struct{ name, start, want string }{
+		{"near update publication", "2026-10-19T17:00:00Z", "backdated"},
+		{"between recovery and publication", "2026-11-16T13:00:00Z", ""},
+		{"between resolution and inverted start", "2026-09-29T12:00:00Z", ""},
+		{"between updates before recovery", "2026-11-16T05:00:00Z", "published-late"},
+		{"near actual publication", "2026-11-16T17:15:00Z", "published-late"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			from, err := time.Parse(time.RFC3339, tc.start)
+			require.NoError(t, err)
+			got := readIncidents(t.Context(), client, "www.buildkitestatus.com", from, from.Add(5*time.Minute))
+			if tc.want == "" {
+				require.Equal(t, []publicIncident{}, got.Reports)
+				return
+			}
+			require.Len(t, got.Reports, 1)
+			require.Equal(t, tc.want, got.Reports[0].ID)
+		})
+	}
+}
+
 func TestHostedIncidentFeedUnavailable(t *testing.T) {
 	for _, tc := range []struct {
 		status int
